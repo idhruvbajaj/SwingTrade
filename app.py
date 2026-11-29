@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from zoneinfo import ZoneInfo
 from strategy import NAMES, prepare, reversal_checks, signal_mask, validation
 import os, math, json, datetime, time, re
@@ -98,12 +100,12 @@ def available_instruments():
 def resolve_instrument(symbol,exchange):
     return available_instruments().get(f"{exchange.upper()}:{symbol.upper()}")
 
-def candle_df(symbol,exchange,inst):
+def candle_df(symbol,exchange,inst, *, timeout=25):
     from urllib.parse import quote
     end=datetime.date.today(); start=end-datetime.timedelta(days=1900)
     key=quote(str(inst["instrument_key"]),safe="")
     url=f"https://api.upstox.com/v3/historical-candle/{key}/days/1/{end.isoformat()}/{start.isoformat()}"
-    result=upstox_get(url)
+    result=upstox_get(url, timeout=timeout)
     rows=(result.get("data") or {}).get("candles") or []
     if not rows: raise RuntimeError("Upstox returned no daily candles for this instrument.")
     df=pd.DataFrame(rows,columns=["date","open","high","low","close","volume","oi"][:len(rows[0])])
@@ -383,6 +385,11 @@ class ScanRequest(ResearchFilters):
     exchange:str="NSE"; risk_pct:float=1; holding_days:int=15; limit:int=10
     offset: int = 0
 
+class WatchlistScanRequest(ResearchFilters):
+    exchange: str = "BOTH"
+    symbols: list[str] = Field(min_length=1, max_length=10)
+
+
 class BacktestRequest(ResearchFilters):
     symbol:str
     exchange:str="NSE"
@@ -648,6 +655,58 @@ def analyze(req:AnalyzeRequest):
         ]
         selected["listing_errors"] = errors
     return selected
+
+
+def watchlist_signal(symbol, exchange, instrument, req):
+    today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    candles = candle_df(symbol, exchange, instrument, timeout=8)
+    frame = prepare(candles[candles.date.dt.date < today])
+    if len(frame) < 22:
+        return {"symbol": symbol, "exchange": exchange, "error": "Insufficient completed daily candles."}
+    signals = signal_mask(frame, req.strategy)
+    triggered = bool(signals.iloc[-1])
+    history = validation(frame, signals, req) if triggered else None
+    latest = frame.iloc[-1]
+    return {
+        "symbol": symbol, "exchange": exchange, "company": instrument.get("name") or symbol,
+        "close": financial_number(latest.close), "date": str(latest.date)[:10], "triggered": triggered,
+        "verified": bool(history and history["verified"]), "passed": bool(history and history["passed"]),
+        "trades": history["out_of_sample"]["trades"] if history else None,
+        "win_rate": history["out_of_sample"]["win_rate"] if history and history["verified"] else None,
+    }
+
+
+@app.post("/api/scan/watchlist")
+def scan_watchlist(req: WatchlistScanRequest):
+    exchanges = research_exchanges(req.exchange)
+    if req.strategy not in NAMES:
+        raise HTTPException(422, "Select a dashboard strategy.")
+    if req.horizon == "intraday":
+        raise HTTPException(422, "Fast scan uses completed daily candles. Choose a daily-based horizon.")
+    symbols = list(dict.fromkeys(symbol.strip().upper() for symbol in req.symbols))
+    if any(not re.fullmatch(r"[A-Z0-9][A-Z0-9&._-]{0,23}", symbol) for symbol in symbols):
+        raise HTTPException(422, "Enter valid exchange symbols separated by commas or spaces.")
+    universe = available_instruments()
+    listings = [(symbol, exchange, universe[f"{exchange}:{symbol}"])
+                for symbol in symbols for exchange in exchanges if f"{exchange}:{symbol}" in universe]
+    found = {symbol for symbol, _, _ in listings}
+
+    def screen(symbol, exchange, instrument):
+        try:
+            return watchlist_signal(symbol, exchange, instrument, req)
+        except (RuntimeError, ValueError, OSError) as error:
+            if "Upstox access token expired" in str(error):
+                return {"symbol": symbol, "exchange": exchange, "expired": True}
+            return {"symbol": symbol, "exchange": exchange, "error": "Upstox price history unavailable."}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = [pool.submit(copy_context().run, screen, *listing) for listing in listings]
+        results = [job.result() for job in jobs]
+    if any(result.get("expired") for result in results):
+        raise HTTPException(401, "Upstox access token expired. Reconnect and run the scan again.")
+    results.sort(key=lambda item: (not item.get("triggered", False), item["symbol"], item["exchange"]))
+    return {"results": results, "not_found": [symbol for symbol in symbols if symbol not in found],
+            "strategy_name": NAMES[req.strategy], "source": "Upstox historical daily candles"}
 
 
 @app.post("/api/scan")

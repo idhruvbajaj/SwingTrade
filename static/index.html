@@ -208,8 +208,23 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 <div id="holding-average-field" hidden><label for="holding-average">Average buy price (₹)</label><input id="holding-average" type="number" min=".01" step="any" inputmode="decimal" disabled></div>
 </div>
 <div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
-<section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden"><h2>Top 10 qualifying trades</h2><p class="hint">Uses the dashboard strategy and validation thresholds across the selected cash-equity market.</p>
-<form data-action="scanner"><div class="action-row"><button id="scanbtn" type="submit">Run daily scanner</button><div id="scanerr" class="error" role="alert"></div></div></form><div id="scanmeta" class="hint" role="status"></div><div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div></section>
+<section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden">
+  <h2>Fast watchlist scan</h2>
+  <p class="hint">Check up to 10 symbols for the selected strategy using completed daily candles. Results are research signals. The full scanner requires additional verification before a trade qualifies.</p>
+  <form id="watchlist-form">
+    <label for="watchlist-symbols">Symbols separated by commas or spaces</label>
+    <input id="watchlist-symbols" maxlength="250" required autocapitalize="characters" autocomplete="off" spellcheck="false" value="SUZLON, RELIANCE, TCS, INFY, HDFCBANK">
+    <div class="action-row"><button id="watchlist-button" type="submit">Scan watchlist</button></div>
+  </form>
+  <p id="watchlist-status" class="hint" role="status"></p>
+  <div id="watchlist-results" class="scroll" role="region" aria-label="Watchlist signals" tabindex="0"></div>
+  <details class="research-settings">
+    <summary>Full Top 10 scanner</summary>
+    <form data-action="scanner"><div class="action-row"><button id="scanbtn" type="submit">Check full scan</button><div id="scanerr" class="error" role="alert"></div></div></form>
+    <div id="scanmeta" class="hint" role="status"></div>
+    <div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div>
+  </details>
+</section>
 <section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the selected price rules with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
 <section id="research" role="tabpanel" aria-labelledby="tab-research" class="panel hidden">
   <h2>Equity research</h2>
@@ -1266,6 +1281,62 @@ async function backtest() {
     lockResearchFilters(-1);
   }
 }
+const watchlistForm = document.getElementById('watchlist-form');
+const watchlistInput = document.getElementById('watchlist-symbols');
+const watchlistStatus = document.getElementById('watchlist-status');
+const watchlistResults = document.getElementById('watchlist-results');
+
+function clearWatchlist() {
+  watchlistResults.replaceChildren();
+  watchlistStatus.textContent = '';
+}
+watchlistInput.addEventListener('input', clearWatchlist);
+for (const field of filterControls) field.addEventListener('change', clearWatchlist);
+
+watchlistForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (isPagesPreview) return;
+  clearWatchlist();
+  const symbols = [...new Set(watchlistInput.value.trim().toUpperCase().split(/[\s,]+/).filter(Boolean))];
+  if (!symbols.length || symbols.length > 10) {
+    watchlistStatus.textContent = 'Enter 1 to 10 stock symbols.';
+    return;
+  }
+  const invalid = filterControls.find(field => !field.checkValidity());
+  if (invalid) {
+    invalid.closest('details').open = true;
+    invalid.reportValidity();
+    return;
+  }
+  const button = document.getElementById('watchlist-button');
+  const filters = selectedFilters();
+  button.disabled = watchlistInput.disabled = true;
+  lockResearchFilters(1);
+  watchlistStatus.textContent = 'Checking price history…';
+  try {
+    const data = await api('/api/scan/watchlist', {...filters, symbols});
+    const found = data.results.filter(item => !item.error);
+    const missed = [...data.not_found.map(symbol => `${symbol} not found in selected markets`),
+      ...data.results.filter(item => item.error).map(item => `${item.symbol} (${item.exchange}): ${item.error}`)];
+    watchlistStatus.textContent = [`${data.strategy_name} · ${data.source} · ${found.length} listings checked`, ...missed].join(' · ');
+    if (found.length) {
+      const rows = found.map(item => {
+        const history = !item.triggered ? 'Skipped · no signal' : !item.verified ? 'Not verified'
+          : `${fmt(item.win_rate)}% · ${item.trades} holdout trades · ${item.passed ? 'Thresholds passed' : 'Thresholds failed'}`;
+        return `<tr><th scope="row">${escapeHtml(item.symbol)}</th><td>${escapeHtml(item.exchange)}</td>
+          <td>${item.close == null ? 'Not verified' : `₹${fmt(item.close)}`} · ${escapeHtml(item.date)}</td>
+          <td>${item.triggered ? 'Triggered' : 'No signal'}</td><td>${escapeHtml(history)}</td></tr>`;
+      });
+      watchlistResults.innerHTML = `<table><thead><tr><th>Symbol</th><th>Market</th><th>Completed close</th><th>Price rule</th><th>Backtest</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+    }
+  } catch (error) {
+    watchlistStatus.textContent = error.message;
+  } finally {
+    button.disabled = watchlistInput.disabled = false;
+    lockResearchFilters(-1);
+  }
+});
+
 async function scanUniverse(body) {
   const aggregate = {universe_checked: 0, successful: 0, filtered: 0, failed: 0, top10: []};
   let offset = 0;
@@ -1325,7 +1396,7 @@ async function scan() {
   } finally {
     lockResearchFilters(-1);
     button.disabled = false;
-    button.textContent = 'Run daily scanner';
+    button.textContent = 'Check full scan';
   }
 }
 async function refreshInstruments() {
