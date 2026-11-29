@@ -43,10 +43,9 @@ def headers(token=None):
     return result
 
 
-def post(path, payload, token=None, *, timeout=12):
+def request_data(path, send, token, timeout):
     try:
-        response = requests.post(HOST + path, json=payload, headers=headers(token), timeout=timeout,
-                                 allow_redirects=False)
+        response = send(HOST + path, headers=headers(token), timeout=timeout, allow_redirects=False)
         body = response.json()
     except (requests.RequestException, ValueError):
         raise AngelError("Angel One did not return a usable response.") from None
@@ -63,6 +62,19 @@ def post(path, payload, token=None, *, timeout=12):
             raise AngelError(f"Angel One sign-in failed{suffix}. Check the client code, PIN, and current TOTP.")
         raise AngelError("Angel One could not complete the market-data request.")
     return body.get("data")
+
+
+def post(path, payload, token=None, *, timeout=12):
+    def send(url, **kwargs):
+        return requests.post(url, json=payload, **kwargs)
+    return request_data(path, send, token, timeout)
+
+
+def holdings(token):
+    data = request_data("/rest/secure/angelbroking/portfolio/v1/getAllHolding", requests.get, token, 10)
+    if not isinstance(data, dict) or not isinstance(data.get("holdings"), list):
+        raise AngelError("Angel One returned an unexpected holdings response.")
+    return data["holdings"]
 
 
 def login(client_code, pin, totp):

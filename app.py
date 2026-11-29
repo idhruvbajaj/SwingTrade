@@ -32,7 +32,7 @@ TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
 browser_token = ContextVar("browser_token", default="")
 angel_token = ContextVar("angel_token", default="")
 market_provider = ContextVar("market_provider", default="upstox")
-ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/evidence", "/api/portfolio/quotes"}
+ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/evidence", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
 ANGEL_COOKIE = "__Host-swingtrade-angel"
 
 
@@ -781,6 +781,48 @@ def analyze(req:AnalyzeRequest):
         ]
         selected["listing_errors"] = errors
     return selected
+
+
+@app.post("/api/portfolio/broker-holdings")
+def broker_holdings():
+    provider = provider_name()
+    from_angel = market_provider.get() == "angel"
+    try:
+        if from_angel:
+            rows = angel_one.holdings(angel_token.get())
+        else:
+            rows = upstox_get("https://api.upstox.com/v2/portfolio/long-term-holdings", timeout=10).get("data")
+        if not isinstance(rows, list):
+            raise ValueError("Unexpected holdings response")
+    except (RuntimeError, OSError, ValueError) as error:
+        expired = "expired" in str(error) or not (angel_token.get() if from_angel else read_access_token())
+        message = f"Reconnect {provider} to load your holdings." if expired else f"{provider} holdings are temporarily unavailable."
+        return JSONResponse({"detail": message}, status_code=401 if expired else 502,
+                            headers={"Cache-Control": "no-store"})
+
+    holdings = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        symbol = row.get("trading_symbol") or row.get("tradingsymbol")
+        if not isinstance(symbol, str) or not symbol.strip():
+            continue
+        quantity = financial_number(row.get("quantity"))
+        pending = financial_number(row.get("t1quantity" if from_angel else "t1_quantity"))
+        if (quantity or 0) <= 0 and (pending or 0) <= 0:
+            continue
+        holdings.append({
+            "symbol": symbol.strip().removesuffix("-EQ") if from_angel else symbol.strip(),
+            "company": row.get("company_name"), "exchange": row.get("exchange"),
+            "quantity": quantity, "pending_quantity": pending,
+            "average_price": financial_number(row.get("averageprice" if from_angel else "average_price")),
+            "last_price": financial_number(row.get("ltp" if from_angel else "last_price")),
+            "pnl": financial_number(row.get("profitandloss" if from_angel else "pnl")),
+        })
+    holdings.sort(key=lambda holding: holding["symbol"])
+    return JSONResponse({"holdings": holdings, "broker": provider,
+                         "refreshed_at": datetime.datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()},
+                        headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/portfolio/quotes")

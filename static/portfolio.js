@@ -111,6 +111,48 @@
     $('portfolio-message').textContent = `${analysis.symbol} saved to My watchlist.`;
   });
 
+  let holdingsRequest = 0;
+  const brokerHoldingsButton = $('load-broker-holdings');
+  const brokerHoldingsList = $('broker-holdings-list');
+  const brokerHoldingsStatus = $('broker-holdings-status');
+
+  function resetBrokerHoldings() {
+    holdingsRequest++;
+    brokerHoldingsButton.disabled = false;
+    brokerHoldingsButton.textContent = `Load ${candleProviderLabel()} holdings`;
+    brokerHoldingsStatus.textContent = '';
+    brokerHoldingsList.replaceChildren();
+  }
+
+  brokerHoldingsButton.addEventListener('click', async () => {
+    if (isPagesPreview) {
+      brokerHoldingsStatus.textContent = 'Open the live dashboard and connect your broker to load holdings.';
+      return;
+    }
+    const request = ++holdingsRequest;
+    brokerHoldingsList.replaceChildren();
+    brokerHoldingsButton.disabled = true;
+    brokerHoldingsStatus.textContent = `Loading ${candleProviderLabel()} holdings…`;
+    try {
+      const data = await api('/api/portfolio/broker-holdings', {});
+      if (request !== holdingsRequest) return;
+      brokerHoldingsStatus.textContent = data.holdings.length
+        ? `${data.broker} · ${data.holdings.length} holdings · Fetched ${showTime(data.refreshed_at)} IST`
+        : `No holdings were returned by ${data.broker}.`;
+      brokerHoldingsList.replaceChildren(...data.holdings.map(holding => {
+        const title = [holding.symbol, holding.exchange, holding.company && holding.company !== holding.symbol ? holding.company : null].filter(Boolean).join(' · ');
+        const pending = holding.pending_quantity > 0 ? ` · T+1 quantity: ${fmt(holding.pending_quantity)}` : '';
+        return item(title, `Quantity: ${fmt(holding.quantity)}${pending} · Average cost: ${rupees(holding.average_price)} · Last price: ${rupees(holding.last_price)} · Broker P&L: ${rupees(holding.pnl)}`);
+      }));
+    } catch (error) {
+      if (request === holdingsRequest) brokerHoldingsStatus.textContent = error.message;
+    } finally {
+      if (request === holdingsRequest) brokerHoldingsButton.disabled = false;
+    }
+  });
+  document.addEventListener('swingtrade:provider-change', resetBrokerHoldings);
+  resetBrokerHoldings();
+
   function renderHoldings() {
     const value = state.holdings.reduce((sum, entry) => sum + (quotes.get(entry.id)?.price ?? 0) * entry.qty, 0);
     const covered = state.holdings.filter(entry => quotes.has(entry.id)).length;

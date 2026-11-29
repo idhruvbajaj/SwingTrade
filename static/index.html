@@ -333,7 +333,13 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
       <div><label for="list-symbols">Symbols, up to 10</label><input id="list-symbols" maxlength="250" required></div>
     </div><div class="action-row"><button type="submit">Save watchlist</button></div></form><ul id="saved-lists" class="portfolio-list"></ul>
   </details>
-  <details class="portfolio-box"><summary>Holdings dashboard</summary>
+  <details class="portfolio-box"><summary>Broker holdings</summary>
+    <p class="hint">View the delivery stocks and ETFs in your selected broker account.</p>
+    <button id="load-broker-holdings" type="button">Load broker holdings</button>
+    <p id="broker-holdings-status" class="hint" role="status"></p>
+    <ul id="broker-holdings-list" class="portfolio-list"></ul>
+  </details>
+  <details class="portfolio-box"><summary>Manual holdings</summary>
     <form id="holding-form"><div class="formgrid">
       <div><label for="portfolio-symbol">Stock symbol</label><input id="portfolio-symbol" required maxlength="24"></div>
       <div><label for="portfolio-exchange">Exchange</label><select id="portfolio-exchange"><option>NSE</option><option>BSE</option></select></div>
