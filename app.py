@@ -22,6 +22,7 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 import angel_one
+import scanner_verification as verification
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 app = FastAPI(title="SwingTrade AI — Upstox Edition", version="4.0.0")
@@ -1267,14 +1268,26 @@ def parallel_market(function, listings):
         return [worker.result() for worker in workers]
 
 
+@lru_cache(maxsize=2)
+def scanner_universe(india_day):
+    try:
+        return verification.load_cash_listings()
+    except verification.SOURCE_ERRORS as error:
+        raise HTTPException(502, f"Scanner instrument master unavailable: {error}") from error
+
+
 @app.post("/api/scan/advanced")
 def advanced_scan(req: AdvancedScanRequest):
-    universe = cash_universe(req.market)
+    exchanges = research_exchanges(req.market)
+    universe = [(exchange, symbol, item) for (exchange, symbol), item in scanner_universe(today_in_india()).items()
+                if exchange in exchanges]
+    if not universe:
+        raise HTTPException(503, "Scanner instrument master contains no eligible listings for this market.")
     batch = universe[req.offset:req.offset + 8]
 
     def evaluate(exchange, symbol, instrument):
         try:
-            candles = cached_candles(symbol, exchange, instrument, 410)
+            candles = cached_candles(symbol, exchange, instrument, 720)
             if len(candles) < req.min_candles or (today_in_india() - candles.date.iloc[-1].date()).days > 8:
                 return {"unavailable": True}
             result = scan_candidate(candles, req)
@@ -1295,35 +1308,154 @@ def advanced_scan(req: AdvancedScanRequest):
 
 @app.post("/api/scan/advanced/detail")
 def advanced_scan_detail(req: ListingRequest):
-    instrument = resolve_instrument(req.symbol, req.exchange)
+    universe = scanner_universe(today_in_india())
+    instrument = universe.get((req.exchange, req.symbol))
     if not instrument:
         raise HTTPException(404, "Listing not found.")
-    def optional(call):
+    now = datetime.datetime.now(ZoneInfo("Asia/Kolkata"))
+    today = now.date()
+    source = f"{provider_name()} historical candles"
+    scanner_upstox = verification.upstox_request(upstox_headers)
+    instrument_key = instrument["instrument_key"]
+    listing = {"symbol": req.symbol.upper(), "exchange": req.exchange.upper(),
+               "isin": instrument.get("isin") or instrument_key.partition("|")[2]}
+
+    def technical():
+        from urllib.parse import quote
+        problems = []
+        daily = weekly = None
         try:
-            return call()
-        except (RuntimeError, OSError, ValueError, HTTPException):
-            return None
-    def market_data():
-        candles = cached_candles(req.symbol, req.exchange, instrument, 410)
-        return market_snapshot(req.exchange, instrument, candles, req.symbol) if market_provider.get() == "angel" else market_snapshot(req.exchange, instrument, candles)
-    def news():
-        key = instrument["instrument_key"]
-        payload = upstox_get("https://api.upstox.com/v2/news", {"category":"instrument_keys", "instrument_keys":key}, timeout=8)
-        items = (payload.get("data") or {}).get(key)
-        return items[:10] if isinstance(items, list) else None
-    tasks = [
-        lambda: optional(market_data),
-        lambda: optional(lambda: fundamentals(req.symbol, req.exchange, instrument, extended=True)),
-        lambda: optional(news),
-        lambda: optional(lambda: company_events(req)),
-        lambda: optional(lambda: scanner_evidence(EvidenceRequest(symbol=req.symbol, exchange=req.exchange))),
-    ]
-    quote, financials, articles, events, evidence = parallel_market(lambda task: task(), [(task,) for task in tasks])
-    return {"quote":quote,"fundamentals":financials,"news":articles,"events":events,"relative":(evidence or {}).get("relative"),
-            "news_days":7, "qualification":"NOT VERIFIED",
-            "gaps":["Upstox news covers up to seven days; the full 90-day news and regulatory review is unverified.",
-                    "Delivery percentage, sector relative strength, governance and full fundamental criteria were not verified.",
-                    "Entry, stop, targets and risk/reward require verification before a trade can qualify."]}
+            daily = cached_candles(req.symbol, req.exchange, instrument, 720)
+        except verification.SOURCE_ERRORS as error:
+            problems.append(verification.issue("daily.candles", source, error, "error"))
+        # End at the last finished Friday, including Friday after the EOD cutoff.
+        friday = today - datetime.timedelta(days=(today.weekday() - 4) % 7)
+        if friday == today and now.hour < 18:
+            friday -= datetime.timedelta(days=7)
+        try:
+            if market_provider.get() == "angel":
+                history = cached_candles(req.symbol, req.exchange, instrument, 1900, friday)
+                history = history[history.date.dt.date <= friday]
+                weekly = history.groupby(history.date.dt.to_period("W-FRI")).agg(
+                    {"date":"last","open":"first","high":"max","low":"min","close":"last","volume":"sum"}
+                ).reset_index(drop=True).iloc[1:]
+            else:
+                start = friday - datetime.timedelta(days=1900)
+                key = quote(instrument_key, safe="")
+                endpoint = f"https://api.upstox.com/v3/historical-candle/{key}/weeks/1/{friday}/{start}"
+                rows = scanner_upstox(endpoint, timeout=12)["data"]["candles"]
+                weekly = pd.DataFrame(rows, columns=["date","open","high","low","close","volume","oi"])
+                weekly["date"] = pd.to_datetime(weekly.date, utc=True).dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+                for col in ("open", "high", "low", "close", "volume"):
+                    weekly[col] = pd.to_numeric(weekly[col], errors="coerce")
+                weekly = weekly.dropna().sort_values("date").drop_duplicates("date")
+                weekly = weekly[(weekly.date.dt.to_period("W-FRI").dt.end_time.dt.date <= friday)
+                                & (weekly.low > 0) & (weekly.high >= weekly.low) & (weekly.volume >= 0)
+                                & weekly.open.between(weekly.low, weekly.high) & weekly.close.between(weekly.low, weekly.high)]
+        except verification.SOURCE_ERRORS as error:
+            problems.append(verification.issue("weekly.candles", source, error, "error"))
+        result = verification.technical(daily, weekly, source, today, financial_number)
+        result["issues"].extend(problems)
+        return result
+
+    def latest_quote():
+        if market_provider.get() == "angel":
+            return market_snapshot(req.exchange, instrument, None, req.symbol)
+        payload = scanner_upstox("https://api.upstox.com/v3/market-quote/quotes",
+                             {"instrument_key": instrument_key}, timeout=8)
+        row = next((row for row in payload["data"].values() if row.get("instrument_token") == instrument_key), {})
+        return {"ltp": financial_number(row.get("last_price")), "last_trade_time": row.get("last_trade_time"),
+                "quote_time": row.get("timestamp"), "source": "Upstox Full Market Quotes V3"}
+
+    nse_symbol = req.symbol.upper() if listing["exchange"] == "NSE" else next(
+        (symbol for (exchange, symbol), item in universe.items()
+         if exchange == "NSE" and item["isin"] == listing["isin"]), None)
+
+    bse_instrument = instrument if listing["exchange"] == "BSE" else next(
+        (item for (exchange, _), item in universe.items()
+         if exchange == "BSE" and item["isin"] == listing["isin"]), {})
+    bse_code = bse_instrument.get("exchange_token")
+    tasks = {
+        "technical": technical,
+        "fundamental": lambda: verification.fundamentals({**listing, "nse_symbol": nse_symbol}, scanner_upstox, financial_number, today),
+        "news": lambda: verification.news({**listing, "nse_symbol": nse_symbol, "bse_code": bse_code}, scanner_upstox, today),
+        "quote": latest_quote,
+    }
+
+    def collect(name, task):
+        try:
+            return task()
+        except verification.SOURCE_ERRORS as error:
+            return {"evidence": {}, "issues": [verification.issue(name, provider_name(), error, "error")]}
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        jobs = {name: pool.submit(copy_context().run, collect, name, task) for name, task in tasks.items()}
+        checks = {name: job.result() for name, job in jobs.items()}
+    market = {"market_up": None, "sector_up": None, "issues": []}
+    sector = checks["fundamental"].get("sector")
+    try:
+        defaults = {"refineries": "Nifty Oil & Gas", "banks": "Nifty Bank", "private sector bank": "Nifty Bank",
+                    "public sector bank": "Nifty PSU Bank", "it - software": "Nifty IT",
+                    "pharmaceuticals": "Nifty Pharma", "automobile": "Nifty Auto", "metals": "Nifty Metal"}
+        configured = json.loads(os.getenv("SCANNER_SECTOR_INDICES", "{}"))
+        index_by_sector = defaults | {name.casefold(): index for name, index in configured.items()}
+        sector_index = index_by_sector.get(sector.casefold()) if isinstance(sector, str) else None
+    except (ValueError, AttributeError):
+        sector_index = None
+        market["issues"].append(verification.issue("sector_index", "Scanner configuration", "SCANNER_SECTOR_INDICES must be a JSON object", "error"))
+    for field, index in (("market", "Nifty 50" if listing["exchange"] == "NSE" else "SENSEX"), ("sector", sector_index)):
+        if not index:
+            market["issues"].append(verification.issue(field, source, f"No configured benchmark for sector {sector or 'unknown'}"))
+            continue
+        segment = "BSE_INDEX" if index == "SENSEX" else "NSE_INDEX"
+        try:
+            if not isinstance(index, str) or not re.fullmatch(r"[A-Za-z0-9 &._-]{1,60}", index):
+                raise ValueError("Configured benchmark is not an index name")
+            closes = cached_candles(index, segment[:3], {"instrument_key": f"{segment}|{index}"}, 75).tail(20)
+            if len(closes) < 20 or (today - closes.date.iloc[-1].date()).days > 7:
+                raise ValueError("Insufficient recent completed benchmark candles")
+            market.update({f"{field}_index": index, f"{field}_as_of": str(closes.date.iloc[-1].date()),
+                           f"{field}_up": bool(closes.close.iloc[-1] > closes.close.mean())})
+        except verification.SOURCE_ERRORS as error:
+            market["issues"].append(verification.issue(field, f"{source} / {index}", error))
+    quote = checks.pop("quote")
+    quote_issues = list(quote.pop("issues", []))
+    for field in ("ltp", "last_trade_time"):
+        if quote.get(field) is None:
+            quote_issues.append(verification.issue(field, provider_name(), "Listing quote field missing"))
+    stamp = quote.get("last_trade_time")
+    if stamp is not None:
+        try:
+            quote_time = (datetime.datetime.fromtimestamp(int(stamp) / 1000, datetime.timezone.utc)
+                          if str(stamp).isdigit() else datetime.datetime.fromisoformat(stamp))
+            if quote_time.tzinfo is None:
+                raise ValueError("Trade time has no timezone")
+            quote["last_trade_time"] = quote_time.isoformat()
+            if (now - quote_time).days > 7:
+                quote_issues.append(verification.issue("last_trade_time", quote.get("source"), f"Last trade was {quote_time.isoformat()}", "stale"))
+            elif (quote_time - now).total_seconds() > 300:
+                raise ValueError("Trade timestamp is in the future")
+        except verification.SOURCE_ERRORS as error:
+            quote_issues.append(verification.issue("last_trade_time", quote.get("source"), error, "error"))
+    checks["ai"] = verification.ai_review(listing, checks)
+    daily = checks["technical"]["evidence"].get("daily", {})
+    weekly = checks["technical"]["evidence"].get("weekly", {})
+    technical_score = 5 * sum((daily.get("higher_low") is True, daily.get("bullish_divergence") is True,
+        daily.get("breakout") is True, daily.get("above_ema20") is True, daily.get("macd_positive") is True,
+        daily.get("rsi_bullish") is True, weekly.get("above_ema20") is True, daily.get("above_ema50") is True))
+    volume_ratio = daily.get("volume_ratio")
+    volume_score = min(10, round(volume_ratio * 5, 1)) if volume_ratio is not None else None
+    if any(problem["kind"] == "stale" for problem in checks["technical"]["issues"]):
+        technical_score, volume_score = 0, None
+    scores = verification.ranking(technical_score, volume_score, checks, market)
+    report = {**listing, "quote": quote, "quote_issues": quote_issues, "checks": checks, "scores": scores, "market": market,
+              "checked_at": now.isoformat(), "qualification": verification.status(checks | {"quote": {"evidence": quote.get("ltp"), "issues": quote_issues}})}
+    try:
+        verification.store_report(report, provider_name())
+    except (OSError, verification.sqlite3.Error) as error:
+        checks["ai"]["issues"].append(verification.issue("report_storage", "Scanner report database", error, "error"))
+        report["qualification"] = verification.FAILED
+    return report
 
 
 @lru_cache(maxsize=1)

@@ -9,7 +9,7 @@
   const money = value => value == null ? 'Not verified' : `₹${fmt(value)}`;
   const rate = value => value == null ? 'Not verified' : `${fmt(value)}%`;
   const value = data => escapeHtml(data == null ? 'Not verified' : fmt(data));
-  const grid = fields => `<div class="rows">${fields.map(([label,data]) => pair(label,data)).join('')}</div>`;
+  const grid = fields => `<div class="rows">${fields.map(([label,data]) => pair(escapeHtml(label),data)).join('')}</div>`;
   const dateTime = raw => {
     if (!raw) return 'Time not verified';
     const date = new Date(/^\d+$/.test(String(raw)) ? Number(raw) : raw);
@@ -24,19 +24,32 @@
   const limit = 10;
 
   function shortlist(candidates) {
-    return [...candidates].sort((a,b) => b.technical - a.technical ||
-      (b.volume_score ?? 0) - (a.volume_score ?? 0) || a.symbol.localeCompare(b.symbol)).slice(0,limit);
+    return [...candidates].sort((a,b) => (b.score?.total ?? 0) - (a.score?.total ?? 0) ||
+      b.technical - a.technical || a.symbol.localeCompare(b.symbol) || a.exchange.localeCompare(b.exchange)).slice(0,limit);
   }
 
+  const failed = 'VERIFICATION FAILED – API OR AI PROCESSING ERROR.';
+  const checkLabel = check => !check ? 'Unavailable' :
+    check.issues.some(issue => issue.kind === 'error') ? 'Failed' :
+    check.issues.some(issue => issue.kind === 'stale') ? 'Outdated' :
+    check.issues.length ? 'Incomplete' : 'Completed';
+
   function renderScan() {
-    const headings = '<th>Rank</th><th>Stock</th><th>LTP</th><th>Change %</th><th>RSI</th><th>MACD</th><th>Volume ratio</th><th>Technical /40</th><th>Fundamental /30</th><th>AI /100</th><th>Reversal stage</th><th>AI signal</th>';
+    const headings = '<th>Rank</th><th>Stock</th><th>Latest price / time</th><th>Technical /40</th><th>Fundamental /30</th><th>Volume /10</th><th>News /10</th><th>Market &amp; sector /10</th><th>Rank /100</th><th>Verification status</th><th>Checks</th><th>Report</th>';
     scans.innerHTML = ['Early-stage bullish reversals', 'Confirmed bullish reversals'].map((title,index) => {
       const entries = advancedShortlist.map((item,rank) => ({...item,rank:rank+1})).filter(item => (item.stage === 'Confirmed') === Boolean(index));
-      const rows = entries.map(item => `<tr><td>${item.rank}</td><th scope="row"><button type="button" class="advanced-candidate" data-rank="${item.rank - 1}">${value(item.symbol)} · ${value(item.exchange)}</button></th>
-        <td>${value(item.ltp == null ? '—' : money(item.ltp))}</td><td>${value(rate(item.change))}</td><td>${value(item.rsi)}</td><td>${value(item.macd)}</td><td>${value(item.volume_ratio == null ? null : fmt(item.volume_ratio)+'×')}</td>
-        <td>${value(item.technical)}</td><td>${value(item.fundamental)}</td><td>${value(item.ai_score)}</td><td>${value(item.stage)}</td><td>${value(item.signal)}</td></tr>`);
+      const rows = entries.map(item => {
+        const quote = item.detail?.quote;
+        return `<tr><td>${item.rank}</td><th scope="row">${value(item.exchange)}:${value(item.symbol)}</th>
+          <td>${value(money(quote?.ltp))} · ${value(dateTime(quote?.last_trade_time))}</td>
+          ${['technical','fundamental','volume','news','market_sector','total'].map(key => `<td>${value(item.score?.[key])}</td>`).join('')}
+          <td>${value(item.detail?.qualification ?? failed)}</td>
+          <td>${[['Technical','technical'],['Fundamental','fundamental'],['News','news'],['AI','ai']]
+            .map(([label,key]) => `${label} ${checkLabel(item.detail?.checks[key])}`).join('<br>')}</td>
+          <td><button type="button" class="advanced-candidate" data-rank="${item.rank - 1}">VIEW VERIFICATION REPORT</button></td></tr>`;
+      });
       return `<h3>${title}</h3>${rows.length ? `<div class="scroll" tabindex="0" role="region" aria-label="${title}"><table><thead><tr>${headings}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="hint">No matches in this stage.</p>'}`;
-    }).join('') + '<p class="hint">Ranked by verified technical and volume readings. Change is close-to-close. Select a listing to check LTP, fundamentals and company news. Full AI scores remain unverified when data is missing.</p>';
+    }).join('');
   }
 
   const scanFields = ['scan-market','scan-turnover','scan-min-price','scan-min-candles'].map($);
@@ -61,43 +74,34 @@
     let offset = 0, checked = 0, unavailable = 0, total = 0, matched = 0;
     status.textContent = 'Loading equity universe…';
     try {
+      const candidates = [];
       do {
         const batch = await api('/api/scan/advanced',{...params,offset},control.signal);
         if (control.signal.aborted) return;
         checked += batch.checked; unavailable += batch.unavailable; total = batch.total; matched += batch.results.length;
-        advancedShortlist = shortlist([...advancedShortlist,...batch.results]);
-        renderScan();
+        candidates.push(...batch.results);
         status.textContent = `${batch.source} · ${checked}/${total} checked · ${matched} technical matches · ${unavailable} unavailable`;
         offset = batch.next_offset;
         if (offset !== null) await new Promise(resolve=>setTimeout(resolve,1000));
         if (control.signal.aborted) return;
       } while (offset !== null);
-      if (advancedShortlist.length) {
-        const work = advancedShortlist.slice();
-        let reviewed = 0;
-        status.textContent += ' · Checking shortlisted company data…';
-        const review = async () => {
-          while (work.length && !control.signal.aborted) {
-            const item = work.shift();
-            try {
-              const result = await api('/api/scan/advanced/detail', {symbol:item.symbol,exchange:item.exchange}, control.signal);
-              if (control.signal.aborted) return;
-              item.detail = result;
-              item.ltp = result.quote?.ltp;
-              reviewed++;
-              renderScan();
-            } catch {
-              if (control.signal.aborted) return;
-            }
-          }
-        };
-        await Promise.all([review(), review()]);
+      let reviewed = 0;
+      for (const item of candidates) {
+        status.textContent = `${checked}/${total} checked · ${reviewed}/${matched} verification reports processed · ${unavailable} unavailable`;
+        try {
+          item.detail = await api('/api/scan/advanced/detail', {symbol:item.symbol,exchange:item.exchange}, control.signal);
+          item.score = item.detail.scores;
+        } catch (error) {
+          if (control.signal.aborted) return;
+          item.detailError = error.message;
+        }
         if (control.signal.aborted) return;
-        status.textContent = `${checked}/${total} checked · ${matched} technical matches · ${unavailable} unavailable · ${reviewed}/${advancedShortlist.length} shortlisted reports loaded`;
+        reviewed++;
+        advancedShortlist = shortlist([...advancedShortlist,item]);
+        renderScan();
       }
-      status.textContent += ` · Last scan ${dateTime(new Date().toISOString())}`;
-      status.textContent += matched === 0 ? '. NO QUALIFYING STOCKS in the available candles.'
-        : '. NO QUALIFYING STOCKS under full verification. Technical shortlist shown below.';
+      renderScan();
+      status.textContent = `${checked}/${total} checked · ${reviewed}/${matched} verification reports processed · ${unavailable} unavailable · Last scan ${dateTime(new Date().toISOString())}`;
       $('reversal-start').textContent = 'Refresh scan';
     } catch (error) {
       if (!control.signal.aborted) status.textContent = error.message;
@@ -143,38 +147,50 @@
     detailRun?.abort();
     const control = new AbortController();
     detailRun = control;
-    details.textContent = 'Checking broker quote, fundamentals and recent news…';
+    details.textContent = 'Retrieving verification report…';
     try {
       const report = item.detail ?? await api('/api/scan/advanced/detail',{symbol:item.symbol,exchange:item.exchange},control.signal);
       if (control.signal.aborted) return;
-      if (report.quote?.ltp != null) {
-        item.ltp = report.quote.ltp;
-        renderScan();
-      }
-      const f = report.fundamentals ?? {};
-      details.innerHTML = `<section class="panel"><h3>${value(item.company)} · ${value(item.exchange)}:${value(item.symbol)}</h3>
-        <p class="hint">WATCHLIST · ${value(report.qualification)} · ${value(report.quote?.source)}</p>${grid([
-          ['Last traded price',money(report.quote?.ltp)],['Last trade time',dateTime(report.quote?.last_trade_time)],
-          ['Completed close',`${money(item.close)} · ${item.date}`],['Weekly trend',item.weekly_trend],
-          ['Daily trend',item.indicators.ema20 == null ? 'Not verified' : item.close > item.indicators.ema20 ? 'Above 20-day EMA' : 'At or below 20-day EMA'],
-          ['Stage',item.stage],['Support',money(item.support)],['Resistance',money(item.resistance)],
-          ['RSI',item.rsi],['MACD',item.macd],['Volume ratio',item.volume_ratio],['Nifty 50 relative (pp)',report.relative?.difference],
-          ...Object.entries(item.indicators).map(([key,val])=>[key.toUpperCase(),val])
-        ])}<h3>Company figures</h3>${grid([
-          ['Source',f.source ?? f.reason ?? 'Not verified'],['Period',f.period],['Revenue',f.revenue],['Net income',f.net_income],['EPS',f.eps],
-          ['ROE',f.roe == null ? null : rate(f.roe*100)],['ROCE',f.roce],['Debt/equity',f.debt_equity],['Cash flow',f.operating_cash_flow],
-          ['P/E',f.pe],['P/B',f.pb],['EV/EBITDA',f.ev_ebitda]
-        ])}<h3>Why it appeared</h3><ul>${item.reasons.map(reason=>`<li>${value(reason)}</li>`).join('')}</ul>
-        <h3>News and corporate actions</h3><p class="hint">News source: Upstox, up to seven days. Impact and independent confirmation are unverified.</p>
-        ${report.news?.length ? `<ul>${report.news.map(article=>`<li><strong>${value(article.heading)}</strong> · ${value(dateTime(article.published_time))} ${newsSource(article.article_link)}<p>${value(article.summary)}</p></li>`).join('')}</ul>` : '<p class="hint">No news was returned or verified.</p>'}
-        ${report.events?.events?.length ? `<ul>${report.events.events.map(event=>`<li>${value(event.date)} · ${value(event.name)} · ${value(report.events.source)}</li>`).join('')}</ul>` : ''}
-        <h3>Verification gaps</h3><ul>${report.gaps.map(gap=>`<li>${value(gap)}</li>`).join('')}</ul>
+      item.detail = report;
+      item.score = report.scores;
+      const {technical,fundamental,news,ai} = report.checks;
+      const articles = news.evidence.articles ?? [];
+      const issues = [...Object.values(report.checks).flatMap(check => check.issues), ...report.quote_issues, ...(report.market?.issues ?? [])];
+      const fields = data => Object.entries(data ?? {}).filter(([key,val]) => !Array.isArray(val) && !key.endsWith('_url') && key !== 'url');
+      const bulletList = entries => `<ul>${entries.map(entry => `<li>${value(entry)}</li>`).join('')}</ul>`;
+      details.innerHTML = `<section class="panel"><h3>${value(item.company)} · ${value(report.exchange)}:${value(report.symbol)}</h3>
+        <p role="status">${value(report.qualification)}</p>${grid([
+          ['Technical',checkLabel(technical)], ['Fundamental',checkLabel(fundamental)],
+          ['News',checkLabel(news)], ['AI review',checkLabel(ai)],
+          ['Latest price',money(report.quote?.ltp)], ['Last trade time',dateTime(report.quote?.last_trade_time)],
+          ['Quote source',report.quote?.source], ['Technical source',technical.source],
+          ['Fundamental source',fundamental.source], ['Latest quarterly period',fundamental.evidence.quarterly?.period],
+          ['Latest annual period',fundamental.evidence.annual?.period], ['Latest news source',articles[0]?.source],
+          ['Latest publication date',articles[0]?.publication_date], ['AI verification time',dateTime(ai.evidence.timestamp)]
+        ])}
+        <h3>Completed candles</h3>
+        ${Object.entries(technical.evidence).map(([label,data])=>`<h4>${value(label)}</h4>${grid(fields(data))}${data.pivot_dates?.length ? grid([['Swing low dates',data.pivot_dates.join(', ')]]) : ''}`).join('')}
+        <h3>Company figures</h3>
+        ${Object.entries(fundamental.evidence).map(([label,data])=>`<h4>${value(label)}</h4>${grid(fields(data))}
+          ${Object.entries(data).filter(([key]) => key.endsWith('_url') || key === 'url')
+            .map(([key,url]) => `<p>${value(key === 'url' ? 'Filing' : key.replace('_url',''))} ${newsSource(url)}</p>`).join('')}`).join('')}
+        <h3>News and disclosures</h3>
+        <p>${value(news.evidence.from)} to ${value(news.evidence.to)} · Completed sources ${value(news.evidence.checked_channels?.join(', ') || 'Unavailable')}</p>
+        <ul>${articles.map(article => `<li><strong>${value(article.title)}</strong> · ${value(article.source)} · Published ${value(article.publication_date)} · Event ${value(article.event_date ?? 'Date unavailable')} · ${value(article.classification)} ${newsSource(article.url)}<p>${value(article.summary)}</p></li>`).join('')}</ul>
+        <h3>AI analysis</h3>
+        ${grid([['Model',ai.evidence.model], ...['technical','fundamental','news'].flatMap(key => [[key, ai.evidence[key]?.reason],
+          [`${key} evidence IDs`, ai.evidence[key]?.evidence_ids.join(', ')]])])}
+        ${ai.evidence.risks?.length ? '<h4>Risks</h4>' + bulletList(ai.evidence.risks) : ''}
+        ${ai.evidence.missing_information?.length ? '<h4>Missing information flagged by AI</h4>' + bulletList(ai.evidence.missing_information) : ''}
+        <h3>Market and sector evidence</h3>${grid(fields(report.market).filter(([key])=>key !== 'issues'))}
+        <h3>Source errors and missing fields</h3>
+        ${issues.length ? bulletList(issues.map(issue => `${issue.field} · ${issue.source} · ${issue.error}`)) : '<p>All required checks completed.</p>'}
         <button type="button" id="candidate-backtest">Backtest this signal</button></section>`;
       $('candidate-backtest').addEventListener('click',()=>openReversalBacktest(item.symbol,item.exchange,
         item.stage==='Confirmed'?'confirmed_reversal':'early_reversal'));
       details.focus();
     } catch (error) {
-      if (!control.signal.aborted) details.textContent = error.message;
+      if (!control.signal.aborted) details.textContent = `${failed} ${error.message}`;
     }
   });
 
