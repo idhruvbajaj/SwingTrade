@@ -1,3 +1,5 @@
+from zoneinfo import ZoneInfo
+from strategy import NAMES, prepare, reversal_checks, signal_mask, validation
 import os, math, json, datetime, time, re
 from typing import Optional, List, Literal
 from contextvars import ContextVar
@@ -107,7 +109,7 @@ def candle_df(symbol,exchange,inst):
     df=pd.DataFrame(rows,columns=["date","open","high","low","close","volume","oi"][:len(rows[0])])
     df["date"]=pd.to_datetime(df["date"],errors="coerce",utc=True).dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
     for c in ["open","high","low","close","volume"]: df[c]=pd.to_numeric(df[c],errors="coerce")
-    return df.dropna(subset=["close"]).sort_values("date").reset_index(drop=True)
+    return df.dropna(subset=["date","open","high","low","close","volume"]).sort_values("date").drop_duplicates("date", keep="last").reset_index(drop=True)
 
 def get_ltp(inst):
     result=upstox_get("https://api.upstox.com/v3/market-quote/ltp",params={"instrument_key":inst["instrument_key"]})
@@ -239,7 +241,7 @@ def statement_values(rows, label, aliases, period=None):
     return None, None
 
 
-def fundamentals(symbol, exchange, instrument):
+def fundamentals(symbol, exchange, instrument, *, extended=False):
     isin = instrument.get("isin") or instrument.get("instrument_key", "").partition("|")[2]
     if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
         return fmp_fundamentals(symbol, exchange) if FMP_KEY else {
@@ -285,6 +287,18 @@ def fundamentals(symbol, exchange, instrument):
                 "reason": "Upstox did not return financial figures for this listing. Reconnect and retry if your session expired."}
     result = {"available": True, "source": "Upstox", "company": instrument.get("name"),
               "sector": profile.get("sector"), "period": period, "units": income.get("units_in"), **values}
+    if extended:
+        result["roce"] = ratios.get("ROCE")
+        result["ev_ebitda"] = ratios.get("EV/EBITDA")
+        quarterly = fetch("income-statement", {}, {"type": "consolidated", "time_period": "quarterly"})
+        cash = fetch("cash-flow", {}, {"type": "consolidated", "fs": "true"})
+        result["operating_cash_flow"], result["cash_flow_period"] = statement_values(
+            cash.get("cash_flow") or [], "category", {"operating"}, period
+        )
+        result["statement_history"] = {
+            "Annual": income.get("income_statement") or [],
+            "Quarterly": quarterly.get("income_statement") or [],
+        }
     if FMP_KEY:
         result["news"] = fmp_fundamentals(symbol, exchange, news_only=True).get("news", [])
     return result
@@ -348,16 +362,28 @@ def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15,technical
       "verdict":verdict,"trade_plan":plan}
 
 class ResearchFilters(BaseModel):
-    strategy: Literal["standard", "high"] | None = None
+    strategy: Literal["standard", "high", "trend_pullback", "trend_following", "support_pullback", "breakout", "combined"] | None = None
+    horizon: Literal["intraday", "swing", "medium", "long"] = "swing"
+    min_trades: int = Field(default=30, ge=30, le=500)
+    min_profit_factor: float = Field(default=1.1, ge=1.1, le=100)
+    max_drawdown: float = Field(default=15, gt=0, le=100)
+    capital: float = Field(default=100000, gt=0)
+    max_loss: float = Field(default=1000, gt=0)
+    cost_bps: float | None = Field(default=None, ge=0, le=500)
     min_win_rate: float = Field(default=80, ge=0, le=100)
 
 class AnalyzeRequest(ResearchFilters):
-    symbol:str; exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15
+    symbol:str; exchange:str="NSE"; risk_pct:float=1; holding_days:int=15
+    company: str = Field(default="", max_length=120)
+    risk_tolerance: Literal["conservative", "moderate", "high"] = "moderate"
+    holding: bool = False
+    quantity: int | None = Field(default=None, gt=0)
+    average_price: float | None = Field(default=None, gt=0)
 class ScanRequest(ResearchFilters):
-    exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15; limit:int=10
+    exchange:str="NSE"; risk_pct:float=1; holding_days:int=15; limit:int=10
     offset: int = 0
 
-class BacktestRequest(BaseModel):
+class BacktestRequest(ResearchFilters):
     symbol:str
     exchange:str="NSE"
     lookback_days:int=365
@@ -450,11 +476,128 @@ def research_exchanges(exchange):
     return (market,)
 
 
+def market_snapshot(exchange, instrument, candles):
+    try:
+        status = upstox_get(f"https://api.upstox.com/v2/market/status/{exchange}", timeout=6)["data"]["status"]
+    except (RuntimeError, OSError, ValueError, KeyError, TypeError):
+        status = None
+    try:
+        quotes = upstox_get("https://api.upstox.com/v3/market-quote/quotes",
+                            {"instrument_key": instrument["instrument_key"]}, timeout=8)
+        quote = next(iter(quotes.get("data", {}).values()), {})
+    except (RuntimeError, OSError, ValueError):
+        quote = {}
+    closed = status in {"NORMAL_CLOSE", "CLOSED", "POST_CLOSE", "PRE_OPEN", "PRE_OPEN_START", "PRE_OPEN_END", "CLOSING_END"}
+    today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    completed = candles[candles.date.dt.date < today]
+    if closed and datetime.datetime.now(ZoneInfo("Asia/Kolkata")).hour >= 16:
+        completed = candles[candles.date.dt.date <= today]
+    last = completed.iloc[-1] if not completed.empty else None
+    price = financial_number(quote.get("last_price"))
+    ohlc = quote.get("ohlc") or {}
+    trade_time = quote.get("last_trade_time")
+    if trade_time and str(trade_time).isdigit():
+        try:
+            trade_time = datetime.datetime.fromtimestamp(int(trade_time) / 1000, ZoneInfo("Asia/Kolkata")).isoformat()
+        except (ValueError, OverflowError, OSError):
+            trade_time = None
+    return {
+        "ltp": price, "price": float(last.close) if closed and last is not None else price,
+        "price_kind": "Completed daily close" if closed and last is not None else "Last traded price",
+        "market_status": "Open" if status == "NORMAL_OPEN" else ("Closed" if closed else "Not verified"),
+        "exchange_status": status, "quote_time": quote.get("timestamp"), "last_trade_time": trade_time,
+        "close_date": str(last.date)[:10] if closed and last is not None else None,
+        "previous_close": financial_number(quote.get("prev_close_price")),
+        "high": financial_number(ohlc.get("high")), "low": financial_number(ohlc.get("low")),
+        "volume": financial_number(quote.get("volume")), "vwap": financial_number(quote.get("average_price")),
+        "source": "Upstox · Full Market Quotes V3 / Exchange Status / historical candles",
+    }
+
+
+def completed_timeframes(candles):
+    today = pd.Timestamp(datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date())
+    daily = candles[candles.date < today]
+    frames = {"daily": daily}
+    for name, period in (("weekly", "W-FRI"), ("monthly", "M")):
+        history = daily[daily.date.dt.to_period(period) < today.to_period(period)].copy()
+        if not history.empty:
+            frames[name] = history.groupby(history.date.dt.to_period(period)).agg(
+                {"date": "last", "open": "first", "high": "max", "low": "min", "close": "last", "volume": "sum"}
+            ).reset_index(drop=True)
+    keys = ("close", "ema9", "ema20", "ema50", "ema200", "sma20", "sma50", "sma100", "sma200", "rsi", "macd",
+            "adx", "atr", "bb_upper", "bb_lower", "volume_average", "support", "resistance", "week52_high", "week52_low")
+    result = {}
+    for name, history in frames.items():
+        if history.empty:
+            continue
+        last = prepare(history).iloc[-1]
+        result[name] = {"date": str(last.date)[:10], **{
+            key: financial_number(last[key]) for key in keys if name == "daily" or not key.startswith("week52")
+        }}
+    return result
+
+
+def strict_research(symbol, exchange, instrument, req, candles):
+    frame = prepare(candles[candles.date.dt.date < datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()])
+    if len(frame) < 2:
+        raise RuntimeError("Not enough completed daily candles for analysis.")
+    signals = signal_mask(frame, req.strategy)
+    history = validation(frame, signals, req)
+    technical = technical_analysis(frame)
+    market = market_snapshot(exchange, instrument, candles)
+    financials = fundamentals(symbol, exchange, instrument, extended=True)
+    bullish = frame.iloc[-1].ema20 > frame.iloc[-1].ema50 > frame.iloc[-1].ema200
+    bearish = frame.iloc[-1].ema20 < frame.iloc[-1].ema50 < frame.iloc[-1].ema200
+    position = None
+    holding = getattr(req, "holding", False)
+    if holding:
+        price = market["ltp"] if market["market_status"] == "Open" else market["price"]
+        position = {"quantity": req.quantity, "average_price": req.average_price,
+                    "market_value": round(req.quantity * price, 2) if price is not None else None,
+                    "unrealized_pnl": round(req.quantity * (price - req.average_price), 2) if price is not None else None}
+    gaps = ["Point-in-time sector, benchmark and company-event checks are not verified.",
+            "Historical test covers this listing’s available candles; historical universe survivorship was not verified."]
+    if req.horizon == "intraday":
+        gaps.append("Intraday candles were not checked.")
+    if not history or not history["verified"]:
+        gaps.append("BACKTEST NOT POSSIBLE – WIN RATE NOT VERIFIED: cost assumptions or a sufficient closed-trade sample are unavailable.")
+    elif not history["passed"]:
+        gaps.append("The out-of-sample results fail one or more required performance thresholds.")
+    if not financials.get("available"):
+        gaps.append("Company fundamentals are not verified.")
+    if market["price"] is None:
+        gaps.append("The current price is not verified.")
+    timeframes = completed_timeframes(candles)
+    weekly = timeframes.get("weekly", {})
+    weekly_trend = weekly.get("ema20") is not None and weekly.get("ema50") is not None and weekly["ema20"] > weekly["ema50"]
+    supportive = bullish and weekly_trend and financials.get("net_income") is not None and financials["net_income"] > 0
+    action = "HOLD" if holding and supportive and market["price"] is not None and req.horizon != "intraday" else ("WAIT" if holding else "NO TRADE")
+    if action == "HOLD":
+        gaps.insert(0, "Daily and weekly trends are supportive and the latest annual net income is positive. Review unverified risks before adding exposure.")
+    if holding and bearish:
+        gaps.insert(0, "The daily moving-average trend is bearish. Review exposure and verify events before acting.")
+    return {
+        "symbol": symbol, "exchange": exchange, "company": financials.get("company") or instrument.get("name") or symbol,
+        "price": market["price"], "change_pct": None, "technical": technical, "fundamental": financials,
+        "fundamental_score": None, "trade_plan": None, "market_data": market, "position": position,
+        "timeframes": timeframes, "verdict": action,
+        "decision": {"action": action, "confidence": "LOW", "reasons": gaps, "risk_tolerance": getattr(req, "risk_tolerance", None),
+                     "trend": "Bullish" if bullish else ("Bearish" if bearish else "Sideways"),
+                     "reversal": reversal_checks(frame), "confirmed_signal": bool(signals.iloc[-1])},
+        "strategy_filter": {"strategy": req.strategy, "name": NAMES[req.strategy], "minimum": req.min_win_rate,
+                            "matched": False, "trades": history["out_of_sample"]["trades"] if history else 0,
+                            "win_rate": history["out_of_sample"]["win_rate"] if history and history["verified"] else None,
+                            "validation": history},
+    }
+
+
 def evaluate_stock(symbol, exchange, instrument, req, *, scanner=False):
     args = (symbol, exchange, instrument, req.capital, req.risk_pct, req.holding_days)
     if req.strategy is None:
         return analyze_one(*args)
     candles = candle_df(symbol, exchange, instrument)
+    if req.strategy in NAMES:
+        return strict_research(symbol, exchange, instrument, req, candles)
     technical = technical_analysis(candles)
     if scanner and req.strategy == "high" and technical["score"] < 75:
         return None
@@ -477,6 +620,8 @@ def evaluate_stock(symbol, exchange, instrument, req, *, scanner=False):
 
 @app.post("/api/analyze")
 def analyze(req:AnalyzeRequest):
+    if req.holding and (req.quantity is None or req.average_price is None):
+        raise HTTPException(422, "Enter the quantity and average purchase price for an existing holding.")
     symbol = req.symbol.strip().upper()
     exchanges = research_exchanges(req.exchange)
     universe = available_instruments()
@@ -509,6 +654,11 @@ def analyze(req:AnalyzeRequest):
 def scan(req:ScanRequest):
     ex = req.exchange.upper()
     exchanges = research_exchanges(ex)
+    if req.strategy in NAMES:
+        # The strict scanner requires an automated evidence source for these mandatory gates.
+        return {"exchange": ex, "next_offset": None, "universe_checked": 0, "successful": 0,
+                "filtered": 0, "failed": 0, "top10": [], "blocked": True,
+                "note": "Scanner paused: verified company events, sector trend and benchmark-relative strength are not available to the automatic scanner."}
     universe = available_instruments()
     items = [(exchange, symbol, instrument) for key, instrument in universe.items()
              for exchange, symbol in [key.split(":", 1)]
@@ -621,5 +771,16 @@ def backtest(req:BacktestRequest):
     if req.initial_capital<=0: raise HTTPException(400,"Initial capital must be greater than zero.")
     inst=resolve_instrument(s,ex)
     if not inst: raise HTTPException(400,f"{ex}:{s} not found in instruments.json.")
+    if req.strategy in NAMES:
+        try:
+            candles = candle_df(s, ex, inst)
+            today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+            cutoff = pd.Timestamp(today) - pd.Timedelta(days=max(365, min(req.lookback_days, 1900)))
+            frame = candles[(candles.date.dt.date < today) & (candles.date >= cutoff)]
+            prepared = prepare(frame)
+            history = validation(prepared, signal_mask(prepared, req.strategy), req)
+        except Exception as error:
+            raise HTTPException(502, str(error)) from error
+        return {"strategy_name": NAMES[req.strategy], "validation": history}
     try: return run_backtest(s,ex,inst,req.lookback_days,req.initial_capital)
     except Exception as e: raise HTTPException(502,str(e))
