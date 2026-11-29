@@ -55,7 +55,7 @@ h3 { font-size: 1rem; margin-bottom: 8px; }
 }
 .panel > :last-child { margin-bottom: 0; }
 .tabs {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
   width: min(100%, 540px); margin-bottom: 16px; padding: 4px;
   border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
 }
@@ -79,6 +79,12 @@ input, select {
   font-size: 16px; font-variant-numeric: tabular-nums;
 }
 .action-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.research-brief {
+  display: block; width: 100%; min-height: 280px; resize: vertical; padding: 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--input); color: var(--text);
+  font: 16px/1.5 system-ui, sans-serif;
+}
+.research-output { margin-top: 20px; }
 .error { color: var(--danger); font-size: .875rem; }
 .error:empty, .hint:empty { display: none; }
 #scanmeta, #setupmsg { margin-top: 12px; }
@@ -156,6 +162,7 @@ tbody tr:last-child td { border-bottom: 0; }
   <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this)">Analysis</button>
   <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this)">Scanner</button>
   <button class="tab" id="tab-backtest" role="tab" aria-controls="backtest" aria-selected="false" tabindex="-1" onclick="showTab(this)">Backtest</button>
+  <button class="tab" id="tab-research" role="tab" aria-controls="research" aria-selected="false" tabindex="-1" onclick="showTab(this)">Research</button>
 </div>
 <section id="single" role="tabpanel" aria-labelledby="tab-single" class="panel"><h2>Stock analysis</h2><form data-action="single"><div class="formgrid">
 <div><label for="symbol">Stock symbol</label><input id="symbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required placeholder="e.g. SUZLON" value="SUZLON"></div>
@@ -167,6 +174,30 @@ tbody tr:last-child td { border-bottom: 0; }
 <form data-action="scanner"><div class="formgrid"><div><label for="scapital">Capital (₹)</label><input id="scapital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div><div><label for="srisk">Max risk (%)</label><input id="srisk" type="number" inputmode="decimal" required value="1" min=".1" max="2" step=".1"></div><div><label for="sdays">Holding days</label><input id="sdays" type="number" inputmode="numeric" min="1" required value="15"></div></div>
 <div class="action-row"><button id="scanbtn" type="submit">Run daily scanner</button><div id="scanerr" class="error" role="alert"></div></div></form><div id="scanmeta" class="hint" role="status"></div><div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div></section>
 <section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests a simple daily EMA 9/21 bullish crossover above SMA50. Entry is next session's open; stop is 2×ATR and target is 2R. This is a research test, not a forecast.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="bcapital">Initial capital (₹)</label><input id="bcapital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
+<section id="research" role="tabpanel" aria-labelledby="tab-research" class="panel hidden">
+  <h2>Equity research</h2>
+  <p class="hint">Build a research brief, then run it in a web-enabled assistant to check current filings, prices, and news.</p>
+  <form id="research-form">
+    <div class="formgrid">
+      <div><label for="research-company">Company name (optional)</label><input id="research-company" maxlength="120" autocomplete="off"></div>
+      <div><label for="research-symbol">Stock symbol</label><input id="research-symbol" maxlength="24" required autocapitalize="characters" autocomplete="off" spellcheck="false"></div>
+      <div><label for="research-exchange">Exchange</label><select id="research-exchange"><option>NSE</option><option>BSE</option></select></div>
+      <div><label for="research-horizon">Horizon</label><select id="research-horizon"><option value="short term">Short term</option><option value="medium term" selected>Medium term</option><option value="long term">Long term</option></select></div>
+      <div><label for="research-status">Position</label><select id="research-status"><option value="considering buying">Considering buying</option><option value="holding">Holding</option></select></div>
+      <div id="research-price-field" hidden><label for="research-price">Average buy price (₹)</label><input id="research-price" type="number" min="0.01" step="any" inputmode="decimal" disabled></div>
+    </div>
+    <div class="action-row"><button type="submit">Build research brief</button></div>
+  </form>
+  <div class="research-output" id="research-output" hidden>
+    <label for="research-brief">Research brief</label>
+    <textarea class="research-brief" id="research-brief" readonly rows="12"></textarea>
+    <div class="action-row">
+      <button type="button" id="copy-research">Copy brief</button>
+      <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>
+      <span class="hint" id="research-message" role="status"></span>
+    </div>
+  </div>
+</section>
 <div id="output" class="hidden">
 <section id="strategy-result" class="panel hidden" aria-label="Strategy filter results"></section>
 <section class="panel"><div class="quote-overview"><div><div class="muted" id="name"></div><div id="price"></div><div id="change" class="muted"></div></div><div><div class="muted">Recommendation</div><span id="verdict" class="verdict"></span><div class="small" id="stamp"></div></div></div></section>
@@ -191,6 +222,11 @@ function showTab(selected) {
     document.getElementById(tab.getAttribute('aria-controls')).classList.toggle('hidden', !active);
   }
   document.getElementById('output').classList.toggle('hidden', !hasAnalysis || selected.id !== 'tab-single');
+  if (selected.id === 'tab-research' && !researchSymbol.value) {
+    researchSymbol.value = document.getElementById('symbol').value.trim();
+    const market = document.getElementById('market').value;
+    if (market !== 'BOTH') document.getElementById('research-exchange').value = market;
+  }
 }
 
 document.querySelector('.tabs').addEventListener('keydown', event => {
@@ -238,6 +274,100 @@ function lockResearchFilters(delta) {
   pendingResearch += delta;
   for (const control of filterControls) control.disabled = pendingResearch > 0;
 }
+
+const researchForm = document.getElementById('research-form');
+const researchSymbol = document.getElementById('research-symbol');
+const researchPosition = document.getElementById('research-status');
+const researchPrice = document.getElementById('research-price');
+const researchBrief = document.getElementById('research-brief');
+const researchOutput = document.getElementById('research-output');
+const researchMessage = document.getElementById('research-message');
+
+function updateResearchPosition() {
+  const holding = researchPosition.value === 'holding';
+  document.getElementById('research-price-field').hidden = !holding;
+  researchPrice.disabled = !holding;
+  researchPrice.required = holding;
+}
+
+researchForm.addEventListener('input', () => {
+  researchOutput.hidden = true;
+  researchMessage.textContent = '';
+});
+researchPosition.addEventListener('change', updateResearchPosition);
+updateResearchPosition();
+
+researchForm.addEventListener('submit', event => {
+  event.preventDefault();
+  const symbol = researchSymbol.value.trim().toUpperCase();
+  if (!symbol) {
+    researchSymbol.value = '';
+    researchSymbol.reportValidity();
+    return;
+  }
+  const company = document.getElementById('research-company').value.trim();
+  const exchange = document.getElementById('research-exchange').value;
+  const horizon = document.getElementById('research-horizon').value;
+  const position = researchPosition.value === 'holding' ? `holding at ₹${researchPrice.value}` : 'considering buying';
+
+  researchBrief.value = `Act as a sceptical equity research analyst. Analyse ${company ? company + ' · ' : ''}${exchange}:${symbol}.
+My horizon: ${horizon}. Status: ${position}.
+
+DATA RULES
+- Search for the latest data. Do not rely on memory.
+- Give the source and date for key figures. Start with the last traded price and its date.
+- Prefer NSE/BSE filings, company results, investor presentations, annual reports and rating agencies.
+- Never estimate or invent a figure. Write "Not verified" and flag conflicts between sources.
+- Separate facts from your interpretation.
+
+1. FUNDAMENTALS
+- Business model, revenue segments, competitive position
+- 3–5 year trend and latest quarter (YoY, QoQ): revenue, EBITDA, margins, PAT, EPS
+- ROE, ROCE, debt/equity, interest cover, operating and free cash flow versus profit
+- P/E, P/B, EV/EBITDA, PEG, dividend yield versus 5-year history and 3–5 peers
+- Promoter, FII and DII holding trends; promoter pledge
+- For banks, NBFCs and insurers, use sector-specific metrics. For ETFs, check index, expense ratio, tracking error, liquidity and premium/discount to NAV.
+
+2. TECHNICALS (daily and weekly)
+- Trend and 20/50/200-day moving averages
+- RSI, MACD, volume, delivery percentage
+- Support, resistance, 52-week range, chart patterns
+- Relative strength against Nifty 50 and sector index
+- If reliable price or indicator data is unavailable, say so. Do not infer chart levels. Ask me for a chart or price file.
+
+3. NEWS (last 90 days, plus older unresolved issues)
+- Results, management commentary, orders, expansion, acquisitions
+- SEBI or other regulatory action, litigation, auditor or management changes, rating changes
+- Block/bulk deals, insider trades, corporate actions, upcoming events
+- Sector and macro factors
+- For each item, give date, source, confirmed or rumour, likely impact and duration.
+
+4. RISK CHECK
+- Accounting red flags, related-party transactions, equity dilution
+- Strongest bull case and strongest bear case
+- What would prove each case wrong
+
+5. OUTPUT
+- Summary table scoring fundamentals, valuation, technicals, news and risk out of 10, with reasons
+- Bull, base and bear scenarios with assumptions and triggers
+- View: Buy / Accumulate / Hold / Reduce / Avoid, with confidence level
+- Entry zone, invalidation level and risk-reward, only if supported by verified data
+- Key things to monitor and data gaps
+
+Finally, recheck all calculations, dates and key claims, and list anything still unverified.`;
+  researchOutput.hidden = false;
+  researchBrief.focus();
+});
+
+document.getElementById('copy-research').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(researchBrief.value);
+    researchMessage.textContent = 'Brief copied.';
+  } catch {
+    researchBrief.select();
+    researchMessage.textContent = 'Brief selected. Use your browser’s copy command.';
+  }
+});
 
 const actions = {single: analyse, scanner: scan, backtest};
 for (const form of document.querySelectorAll('[data-action]')) {
@@ -459,7 +589,7 @@ if (isPagesPreview) {
   document.getElementById('health').textContent = 'Dashboard preview';
   document.getElementById('pages-notice').classList.remove('hidden');
   document.querySelectorAll('.connect-link').forEach(link => link.style.display = 'none');
-  document.querySelectorAll('section button').forEach(button => {
+  document.querySelectorAll('section:not(#research) button').forEach(button => {
     button.disabled = true;
   });
 } else {
