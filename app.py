@@ -1,5 +1,8 @@
 import os, math, json, datetime, time
 from typing import Optional, List
+from contextvars import ContextVar
+from fastapi import Request
+from fastapi.responses import RedirectResponse
 import pandas as pd
 import numpy as np
 from fastapi import FastAPI, HTTPException
@@ -17,7 +20,41 @@ UPSTOX_CLIENT_ID=os.getenv("UPSTOX_CLIENT_ID","").strip()
 UPSTOX_CLIENT_SECRET=os.getenv("UPSTOX_CLIENT_SECRET","").strip()
 UPSTOX_REDIRECT_URI=os.getenv("UPSTOX_REDIRECT_URI","http://127.0.0.1:8000/auth/upstox/callback").strip()
 UPSTOX_ACCESS_TOKEN=os.getenv("UPSTOX_ACCESS_TOKEN","").strip()
+HOSTED = os.getenv("VERCEL") == "1"
+INSTRUMENT_FILE = os.path.join("/tmp" if HOSTED else APP_DIR, "instruments.json")
 TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
+browser_token = ContextVar("browser_token", default="")
+
+def cookie_cipher():
+    import base64, hashlib
+    from cryptography.fernet import Fernet
+    key = hashlib.sha256(("swingtrade.upstox.session:" + UPSTOX_CLIENT_SECRET).encode()).digest()
+    return Fernet(base64.urlsafe_b64encode(key))
+
+@app.middleware("http")
+async def hosted_session(request: Request, call_next):
+    from cryptography.fernet import InvalidToken
+    from fastapi.responses import JSONResponse
+    token = ""
+    if HOSTED and UPSTOX_CLIENT_SECRET:
+        cookie = request.cookies.get("__Host-swingtrade")
+        if cookie:
+            try:
+                token = cookie_cipher().decrypt(cookie.encode(), ttl=86400).decode()
+            except InvalidToken:
+                pass
+    context = browser_token.set(token)
+    try:
+        public_routes = ("/api/health", "/api/logout")
+        if HOSTED and request.url.path.startswith("/api/") and request.url.path not in public_routes and not token:
+            return JSONResponse({"detail": "Connect Upstox to continue."}, status_code=401)
+        response = await call_next(request)
+        if HOSTED and request.url.path.startswith(("/auth/", "/api/")):
+            response.headers["Cache-Control"] = "no-store"
+        return response
+    finally:
+        browser_token.reset(context)
+
 _OAUTH_STATE=None
 FMP_KEY=os.getenv("FMP_API_KEY","").strip()
 _SESSION=None
@@ -33,6 +70,7 @@ class AnalyzeRequest(BaseModel):
     quantity_held:Optional[int]=None
 
 def read_access_token():
+    if HOSTED: return browser_token.get()
     if UPSTOX_ACCESS_TOKEN: return UPSTOX_ACCESS_TOKEN
     try:
         with open(TOKEN_FILE,encoding="utf-8") as f: return str(json.load(f).get("access_token","")).strip()
@@ -54,11 +92,18 @@ def upstox_get(url, params=None):
 
 def load_instruments():
     try:
-        with open(os.path.join(APP_DIR,"instruments.json"),encoding="utf-8") as f: return json.load(f)
+        with open(INSTRUMENT_FILE,encoding="utf-8") as f: return json.load(f)
     except Exception: return {}
 
+def available_instruments():
+    universe = load_instruments()
+    if HOSTED and not universe:
+        import_upstox_instruments()
+        universe = load_instruments()
+    return universe
+
 def resolve_instrument(symbol,exchange):
-    return load_instruments().get(f"{exchange.upper()}:{symbol.upper()}")
+    return available_instruments().get(f"{exchange.upper()}:{symbol.upper()}")
 
 def candle_df(symbol,exchange,inst):
     from urllib.parse import quote
@@ -91,7 +136,19 @@ def import_upstox_instruments():
         if sym and key:
             universe[f"{ex}:{sym}"]={"instrument_key":key,"tradingsymbol":sym,"name":row.get("name","")}
     if not universe: raise RuntimeError("No NSE/BSE equity instruments found in Upstox instrument master.")
-    with open(os.path.join(APP_DIR,"instruments.json"),"w",encoding="utf-8") as f: json.dump(universe,f,indent=2)
+    import tempfile
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=os.path.dirname(INSTRUMENT_FILE), delete=False) as f:
+        temporary_path = f.name
+        try:
+            json.dump(universe, f)
+        except Exception:
+            os.unlink(temporary_path)
+            raise
+    try:
+        os.replace(temporary_path, INSTRUMENT_FILE)
+    finally:
+        if os.path.exists(temporary_path):
+            os.unlink(temporary_path)
     return len(universe)
 
 def rsi(s,n=14):
@@ -227,6 +284,7 @@ class AnalyzeRequest(BaseModel):
     symbol:str; exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15
 class ScanRequest(BaseModel):
     exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15; limit:int=10
+    offset: int = 0
 
 class BacktestRequest(BaseModel):
     symbol:str
@@ -247,7 +305,7 @@ def service_worker():
 @app.get("/api/health")
 def health():
     return {"status":"ok","broker":"Upstox","credentials_configured":bool(UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET),
-            "connected":bool(read_access_token()),"fundamentals_configured":bool(FMP_KEY),
+            "connected":bool(read_access_token()), "hosted":HOSTED,"fundamentals_configured":bool(FMP_KEY),
             "universe_size":len(load_instruments())}
 
 @app.get("/auth/upstox/login")
@@ -256,18 +314,24 @@ def upstox_login():
     from urllib.parse import urlencode
     import secrets
     global _OAUTH_STATE
-    if not UPSTOX_CLIENT_ID or not UPSTOX_CLIENT_SECRET:
-        raise HTTPException(400,"Set UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET in .env first.")
-    _OAUTH_STATE=secrets.token_urlsafe(24)
-    params={"response_type":"code","client_id":UPSTOX_CLIENT_ID,"redirect_uri":UPSTOX_REDIRECT_URI,"state":_OAUTH_STATE}
-    return RedirectResponse("https://api.upstox.com/v2/login/authorization/dialog?"+urlencode(params))
+    if not UPSTOX_CLIENT_ID or not UPSTOX_CLIENT_SECRET or (HOSTED and not UPSTOX_REDIRECT_URI.startswith("https://")):
+        raise HTTPException(503, "Upstox connection is awaiting configuration.")
+    state=secrets.token_urlsafe(24)
+    if not HOSTED: _OAUTH_STATE = state
+    params={"response_type":"code","client_id":UPSTOX_CLIENT_ID,"redirect_uri":UPSTOX_REDIRECT_URI,"state":state}
+    response = RedirectResponse("https://api.upstox.com/v2/login/authorization/dialog?"+urlencode(params))
+    if HOSTED:
+        response.set_cookie("__Host-swingtrade-state", state, max_age=600, secure=True, httponly=True, samesite="lax")
+    return response
 
 @app.get("/auth/upstox/callback")
-def upstox_callback(code:str="",state:str="",error:str=""):
+def upstox_callback(request: Request, code:str="",state:str="",error:str=""):
     from fastapi.responses import HTMLResponse
     global _OAUTH_STATE
     if error: return HTMLResponse("<h2>Upstox login was not completed.</h2>",status_code=400)
-    if not code or not _OAUTH_STATE or state!=_OAUTH_STATE:
+    from secrets import compare_digest
+    expected_state = request.cookies.get("__Host-swingtrade-state") if HOSTED else _OAUTH_STATE
+    if not code or not expected_state or not compare_digest(state.encode(), expected_state.encode()):
         raise HTTPException(400,"Invalid or expired OAuth state. Start Connect Upstox again.")
     _OAUTH_STATE=None
     import requests
@@ -275,9 +339,15 @@ def upstox_callback(code:str="",state:str="",error:str=""):
           "redirect_uri":UPSTOX_REDIRECT_URI,"grant_type":"authorization_code"}
     r=requests.post("https://api.upstox.com/v2/login/authorization/token",data=data,
         headers={"accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},timeout=25)
-    if not r.ok: raise HTTPException(502,"Upstox token exchange failed: "+r.text[:400])
+    if not r.ok: raise HTTPException(502,"Upstox token exchange failed. Start Connect Upstox again.")
     token=r.json().get("access_token")
     if not token: raise HTTPException(502,"Upstox response did not contain an access token.")
+    if HOSTED:
+        response = RedirectResponse("/", status_code=303)
+        response.delete_cookie("__Host-swingtrade-state", secure=True, httponly=True)
+        response.set_cookie("__Host-swingtrade", cookie_cipher().encrypt(token.encode()).decode(),
+                            max_age=86400, secure=True, httponly=True, samesite="lax")
+        return response
     with open(TOKEN_FILE,"w",encoding="utf-8") as f: json.dump({"access_token":token,"saved_at":datetime.datetime.now().isoformat()},f)
     try: os.chmod(TOKEN_FILE,0o600)
     except Exception: pass
@@ -290,6 +360,11 @@ def refresh_instruments():
 
 @app.post("/api/logout")
 def logout_upstox():
+    if HOSTED:
+        from fastapi.responses import JSONResponse
+        response = JSONResponse({"status": "ok"})
+        response.delete_cookie("__Host-swingtrade", secure=True, httponly=True)
+        return response
     try:
         if os.path.exists(TOKEN_FILE): os.remove(TOKEN_FILE)
     except Exception as e: raise HTTPException(500,str(e))
@@ -305,9 +380,16 @@ def analyze(req:AnalyzeRequest):
 
 @app.post("/api/scan")
 def scan(req:ScanRequest):
-    ex=req.exchange.upper(); universe=load_instruments()
+    ex=req.exchange.upper(); universe=available_instruments()
     items=[(k.split(":",1)[1],v) for k,v in universe.items() if k.startswith(ex+":") and v.get("tradingsymbol")]
     if not items: raise HTTPException(400,"No Upstox instruments configured. Use Refresh instruments first.")
+    next_offset = None
+    if HOSTED:
+        items.sort()
+        offset = max(0, req.offset)
+        stop = offset + 5
+        next_offset = stop if stop < len(items) else None
+        items = items[offset:stop]
     results=[]; errors=[]
     # Conservative serial requests; respect broker rate limits and avoid bursts.
     for sym,inst in items:
@@ -322,11 +404,14 @@ def scan(req:ScanRequest):
             a["scanner_score"]=round(rank,1)
             a["scanner_status"]="BUY CANDIDATE" if a["verdict"]=="BUY CANDIDATE" else ("WATCH" if ta["score"]>=60 else "SKIP")
             results.append(a)
-        except Exception as e: errors.append({"symbol":sym,"error":str(e)})
+        except Exception as e:
+            if HOSTED and "Upstox access token expired" in str(e):
+                raise HTTPException(401, str(e)) from e
+            errors.append({"symbol":sym,"error":str(e)})
         time.sleep(0.15)
     results.sort(key=lambda x:x["scanner_score"],reverse=True)
     return {"exchange":ex,"generated_at":datetime.datetime.now().astimezone().isoformat(),
-      "universe_checked":len(items),"successful":len(results),"failed":len(errors),
+      "next_offset":next_offset, "universe_checked":len(items),"successful":len(results),"failed":len(errors),
       "top10":results[:max(1,min(req.limit,10))],"errors":errors[:20],
       "method":"Technical momentum, trend and relative volume ranking. Fundamentals shown separately where licensed data is available.",
       "note":"Scanner results are candidates for manual review, not automatic buy instructions. No orders are placed."}

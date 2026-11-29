@@ -1,0 +1,4 @@
+.venv
+.env
+upstox_token.json
+instruments.json
