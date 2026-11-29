@@ -1262,8 +1262,8 @@ def cash_universe(market):
             for exchange, symbol in [key.split(":", 1)] if exchange in exchanges]
 
 
-def parallel_market(function, listings):
-    with ThreadPoolExecutor(max_workers=3) as pool:
+def parallel_market(function, listings, *, max_workers=3):
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
         workers = [pool.submit(copy_context().run, function, *listing) for listing in listings]
         return [worker.result() for worker in workers]
 
@@ -1276,34 +1276,61 @@ def scanner_universe(india_day):
         raise HTTPException(502, f"Scanner instrument master unavailable: {error}") from error
 
 
+@lru_cache(maxsize=12_000)
+def screen_listing(provider, session_key, india_day, completed_today, key, exchange, symbol, name, price, turnover, history):
+    instrument = {"instrument_key": key}
+    try:
+        candles = cached_candles(symbol, exchange, instrument, 720)
+    except (RuntimeError, OSError, ValueError) as error:
+        message = str(error)
+        if "429" in message or "rate limit" in message.lower() or "too many requests" in message.lower():
+            raise HTTPException(429, f"{provider} rate limit reached. Wait before resuming the scan.") from error
+        if "expired" in message or "not connected" in message:
+            raise HTTPException(401, f"Reconnect {provider} to continue.") from error
+        raise
+    if len(candles) < history or (india_day - candles.date.iloc[-1].date()).days > 8:
+        return {"unavailable": True}
+    # These are the same filters used by scan_candidate, applied before building all indicators.
+    recent = candles.tail(20)
+    if recent.close.iloc[-1] < price or (recent.close * recent.volume).median() < turnover:
+        return {}
+    settings = AdvancedScanRequest(min_price=price, min_turnover=turnover, min_candles=history)
+    result = scan_candidate(candles, settings)
+    if result:
+        result.update({"symbol": symbol, "exchange": exchange, "company": name})
+    return {"result": result}
+
+
 @app.post("/api/scan/advanced")
 def advanced_scan(req: AdvancedScanRequest):
     exchanges = research_exchanges(req.market)
-    universe = [(exchange, symbol, item) for (exchange, symbol), item in scanner_universe(today_in_india()).items()
+    now = datetime.datetime.now(ZoneInfo("Asia/Kolkata"))
+    source = provider_name()
+    use_angel = market_provider.get() == "angel"
+    token = angel_token.get() if use_angel else read_access_token()
+    if not use_angel and not token:
+        raise HTTPException(401, "Reconnect Upstox to continue.")
+    universe = [(exchange, symbol, item) for (exchange, symbol), item in scanner_universe(now.date()).items()
                 if exchange in exchanges]
     if not universe:
         raise HTTPException(503, "Scanner instrument master contains no eligible listings for this market.")
-    batch = universe[req.offset:req.offset + 8]
+    # Group A BSE stocks and main NSE shares are screened first. Remaining listings still get screened.
+    universe.sort(key=lambda listing: listing[2].get("group") not in {"A", "EQ"})
+    batch = universe[req.offset:req.offset + (8 if use_angel else 24)]
 
     def evaluate(exchange, symbol, instrument):
         try:
-            candles = cached_candles(symbol, exchange, instrument, 720)
-            if len(candles) < req.min_candles or (today_in_india() - candles.date.iloc[-1].date()).days > 8:
-                return {"unavailable": True}
-            result = scan_candidate(candles, req)
-            if result:
-                result.update({"symbol": symbol, "exchange": exchange, "company": instrument.get("name") or symbol})
-            return {"result": result}
-        except (RuntimeError, OSError, ValueError) as error:
-            return {"expired": True} if "expired" in str(error) else {"unavailable": True}
+            return screen_listing(source, hash(token), now.date(), now.hour >= 18, instrument["instrument_key"],
+                                  exchange, symbol, instrument.get("name") or symbol,
+                                  req.min_price, req.min_turnover, req.min_candles)
+        except (RuntimeError, OSError, ValueError):
+            return {"unavailable": True}
 
-    result = parallel_market(evaluate, batch)
-    if any(row.get("expired") for row in result):
-        raise HTTPException(401, f"Reconnect {provider_name()} to continue.")
+    result = parallel_market(evaluate, batch, max_workers=3 if use_angel else 8)
     next_offset = req.offset + len(batch)
     return {"results": [row["result"] for row in result if row.get("result")],
-            "checked":len(batch), "total":len(universe), "unavailable":sum(bool(row.get("unavailable")) for row in result),
-            "next_offset":next_offset if next_offset < len(universe) else None, "source":provider_name()}
+            "checked": len(batch), "total": len(universe), "unavailable": sum(bool(row.get("unavailable")) for row in result),
+            "next_offset": next_offset if next_offset < len(universe) else None, "source": source}
 
 
 @app.post("/api/scan/advanced/detail")

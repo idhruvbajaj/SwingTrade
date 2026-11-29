@@ -52,6 +52,7 @@
     }).join('');
   }
 
+  let scanProgress;
   const scanFields = ['scan-market','scan-turnover','scan-min-price','scan-min-candles'].map($);
   async function startScan() {
     if (isPagesPreview || scanRun || !requireScannerConnection()) return;
@@ -66,48 +67,88 @@
     const control = new AbortController();
     scanRun = control;
     detailRun?.abort();
-    advancedShortlist = [];
-    clear(scans);clear(details);
+    const snapshot = indiaScanTime();
+    const identity = JSON.stringify([providerPicker.value, params, snapshot.day, snapshot.hour >= 18]);
+    if (!scanProgress || scanProgress.identity !== identity) {
+      scanProgress = {identity, offset:0, checked:0, unavailable:0, total:0,
+        matched:0, reviewed:0, queue:[], complete:false};
+      advancedShortlist = [];
+      clear(scans);
+      clear(details);
+    }
+    const progress = scanProgress;
+    const active = new Set();
     $('reversal-start').disabled = true;
     $('reversal-stop').hidden = false;
     for (const field of scanFields) field.disabled = true;
-    let offset = 0, checked = 0, unavailable = 0, total = 0, matched = 0;
-    status.textContent = 'Loading equity universe…';
-    try {
-      const candidates = [];
-      do {
-        const batch = await api('/api/scan/advanced',{...params,offset},control.signal);
-        if (control.signal.aborted) return;
-        checked += batch.checked; unavailable += batch.unavailable; total = batch.total; matched += batch.results.length;
-        candidates.push(...batch.results);
-        status.textContent = `${batch.source} · ${checked}/${total} checked · ${matched} technical matches · ${unavailable} unavailable`;
-        offset = batch.next_offset;
-        if (offset !== null) await new Promise(resolve=>setTimeout(resolve,1000));
-        if (control.signal.aborted) return;
-      } while (offset !== null);
-      let reviewed = 0;
-      for (const item of candidates) {
-        status.textContent = `${checked}/${total} checked · ${reviewed}/${matched} verification reports processed · ${unavailable} unavailable`;
-        try {
-          item.detail = await api('/api/scan/advanced/detail', {symbol:item.symbol,exchange:item.exchange}, control.signal);
-          item.score = item.detail.scores;
-        } catch (error) {
-          if (control.signal.aborted) return;
-          item.detailError = error.message;
-        }
-        if (control.signal.aborted) return;
-        reviewed++;
-        advancedShortlist = shortlist([...advancedShortlist,item]);
-        renderScan();
+    status.textContent = progress.checked ? 'Resuming scan…' : 'Loading equity universe…';
+
+    function showProgress() {
+      if (control.signal.aborted) return;
+      status.textContent = `${progress.checked}/${progress.total} checked · ${progress.matched} technical matches · ${progress.reviewed} reports processed · ${progress.unavailable} unavailable`;
+    }
+    function reviewNext() {
+      while (!control.signal.aborted && active.size < 2 && progress.queue.length) {
+        const item = progress.queue.shift();
+        const work = (async () => {
+          try {
+            item.detail = await api('/api/scan/advanced/detail', {symbol:item.symbol,exchange:item.exchange}, control.signal);
+            control.signal.throwIfAborted();
+            item.score = item.detail.scores;
+          } catch (error) {
+            if (control.signal.aborted) {
+              progress.queue.unshift(item);
+              return;
+            }
+            item.detailError = error.message;
+          }
+          progress.reviewed++;
+          if (!control.signal.aborted) {
+            advancedShortlist = shortlist([...advancedShortlist,item]);
+            renderScan();
+            showProgress();
+          }
+        })();
+        active.add(work);
+        work.finally(() => {
+          active.delete(work);
+          reviewNext();
+        });
       }
-      renderScan();
-      status.textContent = `${checked}/${total} checked · ${reviewed}/${matched} verification reports processed · ${unavailable} unavailable · Last scan ${dateTime(new Date().toISOString())}`;
-      $('reversal-start').textContent = 'Refresh scan';
+    }
+
+    try {
+      reviewNext();
+      while (progress.offset !== null && !control.signal.aborted) {
+        const batch = await api('/api/scan/advanced',{...params,offset:progress.offset},control.signal);
+        if (control.signal.aborted) break;
+        progress.checked += batch.checked;
+        progress.unavailable += batch.unavailable;
+        progress.total = batch.total;
+        progress.matched += batch.results.length;
+        progress.offset = batch.next_offset;
+        progress.queue.push(...batch.results);
+        showProgress();
+        reviewNext();
+      }
+      while (active.size && !control.signal.aborted) await Promise.race(active);
+      if (!control.signal.aborted) {
+        progress.complete = true;
+        scanProgress = undefined;
+        renderScan();
+        status.textContent += ` · Last scan ${dateTime(new Date().toISOString())}`;
+      }
     } catch (error) {
-      if (!control.signal.aborted) status.textContent = error.message;
+      if (!control.signal.aborted) {
+        showProgress();
+        control.abort();
+        status.textContent += ` · ${error.message}`;
+      }
     } finally {
       if (scanRun === control) {
+        await Promise.allSettled(active);
         scanRun = undefined;
+        $('reversal-start').textContent = progress.complete ? 'Refresh scan' : scanProgress === progress ? 'Resume scan' : 'Scan equities';
         $('reversal-start').disabled = false;
         $('reversal-stop').hidden = true;
         for (const field of scanFields) field.disabled = false;
@@ -115,15 +156,18 @@
     }
   }
 
+  function indiaScanTime() {
+    const india = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date());
+    const parts = Object.fromEntries(india.map(part => [part.type,part.value]));
+    return {day:`${parts.year}-${parts.month}-${parts.day}`, hour:Number(parts.hour)};
+  }
+
   function scheduleScan() {
     if (isPagesPreview || !scannerBrokerConnected()) return;
-    const current = new Date();
-    const india = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(current);
-    const parts = Object.fromEntries(india.map(part => [part.type,part.value]));
-    const day = `${parts.year}-${parts.month}-${parts.day}`;
+    const {day,hour} = indiaScanTime();
     const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
     const key = `${providerPicker.value}:${day}`;
-    if (weekday >= 1 && weekday <= 5 && Number(parts.hour) >= 18 && !autoSessions.has(key) && !scanRun) {
+    if (weekday >= 1 && weekday <= 5 && hour >= 18 && !autoSessions.has(key) && !scanRun) {
       autoSessions.add(key);
       startScan();
     }
@@ -438,6 +482,7 @@
 
   document.addEventListener('swingtrade:provider-change',()=>{
     scanRun?.abort(); detailRun?.abort(); backtestRun?.abort();
+    scanProgress = undefined;
     advancedShortlist=[];
     clear(scans);clear(details);clear(output);
     status.textContent=btStatus.textContent='';

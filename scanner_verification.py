@@ -6,6 +6,8 @@ import json
 import re
 import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
 from pathlib import Path
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
@@ -58,7 +60,7 @@ def load_cash_listings():
                 and re.fullmatch(r"[A-Z0-9][A-Z0-9&._-]{0,23}", symbol)
                 and key == f"{exchange}_EQ|{isin}"):
             universe[(exchange, symbol)] = {"name": row.get("name"), "isin": isin, "instrument_key": key,
-                                             "exchange_token": row.get("exchange_token")}
+                                             "exchange_token": row.get("exchange_token"), "group": row["instrument_type"]}
     if {exchange for exchange, _ in universe} != groups.keys():
         raise ValueError("Missing eligible NSE or BSE listings in the Upstox instrument master")
     return dict(sorted(universe.items()))
@@ -204,8 +206,17 @@ def fundamentals(listing, get, number, today):
     issues, evidence = [], {}
     base = f'https://api.upstox.com/v2/fundamentals/{listing["isin"]}'
     consolidated = {"type": "consolidated", "fs": "true"}
-    filings, filing_issues = reported_fields(listing, today)
-    issues.extend(filing_issues)
+    intervals = {"quarterly": "quarterly", "annual": "yearly"}
+    requests_by_section = {
+        section: ("income-statement", dict, consolidated | {"time_period": interval})
+        for section, interval in intervals.items()
+    } | {
+        "balance_sheet": ("balance-sheet", dict, consolidated),
+        "cash_flow": ("cash-flow", dict, consolidated | {"time_period": "yearly"}),
+        "ratios": ("key-ratios", list, None),
+        "shareholding": ("share-holdings", list, None),
+        "profile": ("profile", dict, None),
+    }
 
     def fetch(section, endpoint, expected, params=None):
         try:
@@ -216,6 +227,14 @@ def fundamentals(listing, get, number, today):
         except SOURCE_ERRORS as error:
             issues.append(issue(section, f"{source} / {endpoint}", error, "error"))
             return expected()
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = {key: pool.submit(copy_context().run, fetch, key, *args)
+                for key, args in requests_by_section.items()}
+        filing_job = pool.submit(reported_fields, listing, today)
+        payloads = {key: job.result() for key, job in jobs.items()}
+        filings, filing_issues = filing_job.result()
+    issues.extend(filing_issues)
 
     def records(rows, label, aliases, period=None):
         for row in rows or []:
@@ -256,9 +275,9 @@ def fundamentals(listing, get, number, today):
         else:
             issues.append(issue(f"{section}.period", source, "No recognized reporting period"))
 
-    for section, interval, max_age in (("quarterly", "quarterly", 155), ("annual", "yearly", 460)):
+    for section, max_age in (("quarterly", 155), ("annual", 460)):
         endpoint = "income-statement"
-        income = fetch(section, endpoint, dict, consolidated | {"time_period": interval})
+        income = payloads[section]
         period = max((date for date, _ in records(income.get("income_statement"), "category", {"revenue", "net_profit"})), default=None)
         statement(section, income, period, {
             "revenue": ("income_statement", "category", {"revenue"}),
@@ -266,7 +285,7 @@ def fundamentals(listing, get, number, today):
             "eps": ("full_statement", "particular", {"eps - basic", "basic eps", "basic earnings per share", "eps"})},
             endpoint, max_age)
 
-    balance = fetch("balance_sheet", "balance-sheet", dict, consolidated)
+    balance = payloads["balance_sheet"]
     debt_labels = {"total debt", "total borrowings"}
     balance_period = max((date for date, _ in records(balance.get("full_statement"), "particular", debt_labels)), default=None)
     if balance_period is None:
@@ -276,7 +295,7 @@ def fundamentals(listing, get, number, today):
     statement("balance_sheet", balance, balance_period,
               {"debt": ("full_statement", "particular", debt_labels)}, "balance-sheet", 460)
 
-    cash = fetch("cash_flow", "cash-flow", dict, consolidated | {"time_period": "yearly"})
+    cash = payloads["cash_flow"]
     cash_period = max((date for date, _ in records(cash.get("cash_flow"), "category", {"operating"})), default=None)
     statement("cash_flow", cash, cash_period, {
         "operating_cash_flow": ("cash_flow", "category", {"operating"}),
@@ -287,7 +306,7 @@ def fundamentals(listing, get, number, today):
     field("cash_flow", cash_data, "free_cash_flow",
           ocf - abs(capex) if ocf is not None and capex is not None else None, "cash-flow")
 
-    ratios = fetch("ratios", "key-ratios", list)
+    ratios = payloads["ratios"]
     values = {str(row.get("name")).casefold(): row for row in ratios if isinstance(row, dict)}
     ratio_data = {}
     for name in ("roe", "roce", "p/e", "p/b", "ev/ebitda"):
@@ -298,7 +317,7 @@ def fundamentals(listing, get, number, today):
     if any(value is not None for value in ratio_data.values()):
         evidence["ratios"] = {**ratio_data, "retrieved_on": str(today), "period": "Current provider snapshot"}
 
-    holdings = fetch("shareholding", "share-holdings", list)
+    holdings = payloads["shareholding"]
     pledge_labels = {"promoter pledge", "promoter pledging", "pledged promoter holdings"}
     pledges = list(records(holdings, "category", pledge_labels | {"promoter_pledge", "promoter_pledging"}))
     if pledges:
@@ -323,7 +342,7 @@ def fundamentals(listing, get, number, today):
             issues.append(issue("shareholding.period", source, f"Reporting period ended {period}", "stale"))
     if pledge is None:
         issues.append(issue("shareholding.promoter_pledging", f"{source} / share-holdings", "Response does not provide dated promoter pledge figures"))
-    profile = fetch("profile", "profile", dict)
+    profile = payloads["profile"]
     return {"source": source, "evidence": evidence, "issues": issues, "sector": profile.get("sector")}
 
 
