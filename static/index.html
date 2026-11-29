@@ -69,6 +69,8 @@ button:disabled { cursor: default; opacity: .55; }
 .tab { margin: 0; padding: 8px 4px; background: transparent; color: var(--muted); font-size: .875rem; }
 .tab:hover:not(:disabled) { background: var(--raised); color: var(--text); }
 .tab.active { background: var(--raised); border-color: var(--border); color: var(--accent); }
+.filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+.filter-note { margin: 10px 0 0; }
 .formgrid, .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 label { display: block; color: var(--muted); font-size: .84rem; font-weight: 600; margin-bottom: 6px; }
 input, select {
@@ -141,6 +143,15 @@ tbody tr:last-child td { border-bottom: 0; }
     <p>Research stocks, scan momentum, and test a strategy on historical prices.</p>
   </div>
 <p id="pages-notice" class="panel hint hidden">For live quotes, scanning, and backtesting, connect Upstox in SwingTrade. <a class="live-link" href="https://swingtrade-upstox.vercel.app/">Open live dashboard</a></p>
+<section class="panel" aria-labelledby="research-settings">
+  <h2 id="research-settings">Research filters</h2>
+  <div class="filter-grid">
+    <div><label for="strategy">Strategy</label><select id="strategy"><option value="high" selected>High</option><option value="standard">Standard</option></select></div>
+    <div><label for="min-win-rate">Minimum backtested win rate (%)</label><input id="min-win-rate" type="number" inputmode="decimal" min="0" max="100" step="any" required value="80"></div>
+    <div><label for="market">Market</label><select id="market"><option value="BOTH" selected>Both (NSE &amp; BSE)</option><option>NSE</option><option>BSE</option></select></div>
+  </div>
+  <p class="hint filter-note">Win rate uses closed trades from a one-year EMA crossover backtest. High also requires a technical score of at least 75/100.</p>
+</section>
 <div class="tabs" role="tablist" aria-label="Research tools">
   <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this)">Analysis</button>
   <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this)">Scanner</button>
@@ -148,15 +159,16 @@ tbody tr:last-child td { border-bottom: 0; }
 </div>
 <section id="single" role="tabpanel" aria-labelledby="tab-single" class="panel"><h2>Stock analysis</h2><form data-action="single"><div class="formgrid">
 <div><label for="symbol">Stock symbol</label><input id="symbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required placeholder="e.g. SUZLON" value="SUZLON"></div>
-<div><label for="exchange">Exchange</label><select id="exchange"><option>NSE</option><option>BSE</option></select></div>
+
 <div><label for="capital">Trading capital (₹)</label><input id="capital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div>
 <div><label for="risk">Max risk (%)</label><input id="risk" type="number" inputmode="decimal" required value="1" min=".1" max="2" step=".1"></div></div>
 <div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
 <section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden"><h2>Top 10 momentum scanner</h2><p class="hint">Scans the symbols in the Upstox NSE/BSE equity instrument master. A scan may take time because requests are sent sequentially to respect broker API limits.</p>
-<form data-action="scanner"><div class="formgrid"><div><label for="sex">Exchange</label><select id="sex"><option>NSE</option><option>BSE</option></select></div><div><label for="scapital">Capital (₹)</label><input id="scapital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div><div><label for="srisk">Max risk (%)</label><input id="srisk" type="number" inputmode="decimal" required value="1" min=".1" max="2" step=".1"></div><div><label for="sdays">Holding days</label><input id="sdays" type="number" inputmode="numeric" min="1" required value="15"></div></div>
+<form data-action="scanner"><div class="formgrid"><div><label for="scapital">Capital (₹)</label><input id="scapital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div><div><label for="srisk">Max risk (%)</label><input id="srisk" type="number" inputmode="decimal" required value="1" min=".1" max="2" step=".1"></div><div><label for="sdays">Holding days</label><input id="sdays" type="number" inputmode="numeric" min="1" required value="15"></div></div>
 <div class="action-row"><button id="scanbtn" type="submit">Run daily scanner</button><div id="scanerr" class="error" role="alert"></div></div></form><div id="scanmeta" class="hint" role="status"></div><div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div></section>
 <section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests a simple daily EMA 9/21 bullish crossover above SMA50. Entry is next session's open; stop is 2×ATR and target is 2R. This is a research test, not a forecast.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="bcapital">Initial capital (₹)</label><input id="bcapital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
 <div id="output" class="hidden">
+<section id="strategy-result" class="panel hidden" aria-label="Strategy filter results"></section>
 <section class="panel"><div class="quote-overview"><div><div class="muted" id="name"></div><div id="price"></div><div id="change" class="muted"></div></div><div><div class="muted">Recommendation</div><span id="verdict" class="verdict"></span><div class="small" id="stamp"></div></div></div></section>
 <div class="grid"><div class="metric"><small>Technical score</small><strong id="ts"></strong></div><div class="metric"><small>Fundamental score</small><strong id="fs"></strong></div><div class="metric"><small>RSI (14)</small><strong id="rsi"></strong></div><div class="metric"><small>ADX</small><strong id="adx"></strong></div></div>
 <div class="cols" style="margin-top:15px"><section class="panel"><h2>Price chart</h2><div class="chart-wrap"><canvas id="chart" hidden role="img" aria-label="Daily closing price chart"></canvas><p id="chart-message" class="hint" role="status">Loading chart…</p></div></section><section class="panel"><h2>Trade plan</h2><div id="plan" class="rows"></div><p class="hint">Position sizing is based on risk budget divided by stop distance. Check liquidity, slippage, circuit limits and total portfolio exposure.</p></section></div>
@@ -190,11 +202,53 @@ document.querySelector('.tabs').addEventListener('keydown', event => {
   tabs[next].focus();
 });
 
+const strategyControl = document.getElementById('strategy');
+const winRateControl = document.getElementById('min-win-rate');
+const marketControl = document.getElementById('market');
+const filterControls = [strategyControl, winRateControl, marketControl];
+const filterStorageKey = 'swingtrade.researchFilters';
+let pendingResearch = 0;
+
+function selectedFilters() {
+  return {strategy: strategyControl.value, min_win_rate: winRateControl.valueAsNumber, exchange: marketControl.value};
+}
+
+try {
+  const saved = JSON.parse(localStorage.getItem(filterStorageKey));
+  if (saved) {
+    if (['high', 'standard'].includes(saved.strategy)) strategyControl.value = saved.strategy;
+    if (['BOTH', 'NSE', 'BSE'].includes(saved.exchange)) marketControl.value = saved.exchange;
+    if (Number.isFinite(saved.min_win_rate) && saved.min_win_rate >= 0 && saved.min_win_rate <= 100) winRateControl.value = saved.min_win_rate;
+  }
+} catch {}
+
+for (const control of filterControls) {
+  control.addEventListener('change', () => {
+    if (winRateControl.checkValidity()) {
+      try { localStorage.setItem(filterStorageKey, JSON.stringify(selectedFilters())); } catch {}
+    }
+    hasAnalysis = false;
+    document.getElementById('output').classList.add('hidden');
+    document.getElementById('scanmeta').textContent = '';
+    document.getElementById('scanresults').replaceChildren();
+  });
+}
+
+function lockResearchFilters(delta) {
+  pendingResearch += delta;
+  for (const control of filterControls) control.disabled = pendingResearch > 0;
+}
+
 const actions = {single: analyse, scanner: scan, backtest};
 for (const form of document.querySelectorAll('[data-action]')) {
   form.addEventListener('submit', event => {
     event.preventDefault();
-    if (!isPagesPreview && !form.querySelector('[type="submit"]').disabled) actions[form.dataset.action]();
+    if (isPagesPreview || form.querySelector('[type="submit"]').disabled) return;
+    if (form.dataset.action !== 'backtest' && pendingResearch === 0 && !winRateControl.reportValidity()) {
+      winRateControl.scrollIntoView({block: 'center'});
+      return;
+    }
+    actions[form.dataset.action]();
   });
 }
 const fmt=x=>x===null||x===undefined||x===''?'Unavailable':typeof x==='number'?x.toLocaleString('en-IN',{maximumFractionDigits:2}):x;
@@ -225,13 +279,14 @@ async function analyse() {
   const error = document.getElementById('err');
   button.disabled = true;
   button.textContent = 'Analysing…';
+  lockResearchFilters(1);
   error.textContent = '';
   hasAnalysis = false;
   document.getElementById('output').classList.add('hidden');
   try {
     const data = await api('/api/analyze', {
       symbol: document.getElementById('symbol').value.trim(),
-      exchange: document.getElementById('exchange').value,
+      ...selectedFilters(),
       capital: Number(document.getElementById('capital').value),
       risk_pct: Number(document.getElementById('risk').value)
     });
@@ -241,9 +296,26 @@ async function analyse() {
   } finally {
     button.disabled = false;
     button.textContent = 'Analyse stock';
+    lockResearchFilters(-1);
   }
 }
-function render(d){hasAnalysis = true;document.getElementById('output').classList.toggle('hidden', document.getElementById('tab-single').getAttribute('aria-selected') !== 'true');document.getElementById('name').textContent=d.company+' · '+d.symbol+' · '+d.exchange;document.getElementById('price').textContent='₹'+fmt(d.price);document.getElementById('change').textContent=(d.change_pct>=0?'+':'')+fmt(d.change_pct)+'% vs last daily close';let v=document.getElementById('verdict');v.textContent=d.verdict;v.className='verdict '+(d.verdict.includes('BUY')?'buy':d.verdict==='AVOID'?'sell':'wait');document.getElementById('stamp').textContent='Upstox · '+(d.data_timestamp||'time unavailable');let t=d.technical,p=d.trade_plan;document.getElementById('ts').textContent=t.score+'/100';document.getElementById('fs').textContent=d.fundamental_score===null?'Unavailable':d.fundamental_score+'/100';document.getElementById('rsi').textContent=fmt(t.rsi);document.getElementById('adx').textContent=fmt(t.adx);
+function renderStrategyResult(data) {
+  const section = document.getElementById('strategy-result');
+  section.classList.toggle('hidden', !data.strategy_filter);
+  if (!data.strategy_filter) return;
+  const filter = data.strategy_filter;
+  const status = filter.matched ? 'Meets selected filters' : 'Does not meet selected filters';
+  const listings = data.listings ?? [{exchange: data.exchange, technical_score: data.technical.score, strategy_filter: filter}];
+  const detail = listings.map(item => {
+    const result = item.strategy_filter;
+    const history = result.trades ? `${fmt(result.win_rate)}% win rate · ${result.trades} closed trades` : 'No closed trades with sufficient history';
+    return pair(item.exchange, `${result.matched ? 'Match' : 'No match'} · ${history} · Technical score ${item.technical_score}/100`);
+  });
+  for (const item of data.listing_errors ?? []) detail.push(pair(item.exchange, 'Analysis unavailable'));
+  section.innerHTML = `<h2>${status}</h2><p class="hint">Showing ${escapeHtml(data.exchange)} · ${escapeHtml(filter.strategy === 'high' ? 'High' : 'Standard')} · Minimum win rate ${fmt(filter.minimum)}%</p><div class="rows">${detail.join('')}</div>`;
+}
+
+function render(d){renderStrategyResult(d);hasAnalysis = true;document.getElementById('output').classList.toggle('hidden', document.getElementById('tab-single').getAttribute('aria-selected') !== 'true');document.getElementById('name').textContent=d.company+' · '+d.symbol+' · '+d.exchange;document.getElementById('price').textContent='₹'+fmt(d.price);document.getElementById('change').textContent=(d.change_pct>=0?'+':'')+fmt(d.change_pct)+'% vs last daily close';let v=document.getElementById('verdict');v.textContent=d.verdict;v.className='verdict '+(d.verdict.includes('BUY')?'buy':d.verdict==='AVOID'?'sell':'wait');document.getElementById('stamp').textContent='Upstox · '+(d.data_timestamp||'time unavailable');let t=d.technical,p=d.trade_plan;document.getElementById('ts').textContent=t.score+'/100';document.getElementById('fs').textContent=d.fundamental_score===null?'Unavailable':d.fundamental_score+'/100';document.getElementById('rsi').textContent=fmt(t.rsi);document.getElementById('adx').textContent=fmt(t.adx);
 document.getElementById('plan').innerHTML=[pair('Entry','₹'+fmt(p.entry)),pair('Stop loss','₹'+fmt(p.stop_loss)),pair('Target 1','₹'+fmt(p.target1)),pair('Target 2','₹'+fmt(p.target2)),pair('Risk budget','₹'+fmt(p.risk_budget)),pair('Suggested shares',p.suggested_quantity),pair('Risk/reward',p.risk_reward+':1')].join('');
 document.getElementById('tech').innerHTML=[pair('EMA 9',t.ema9),pair('EMA 21',t.ema21),pair('SMA 20',t.sma20),pair('SMA 50',t.sma50),pair('SMA 200',t.sma200),pair('MACD',t.macd),pair('Supertrend',t.supertrend),pair('Bollinger upper',t.bb_upper),pair('Bollinger lower',t.bb_lower),pair('Support',t.support),pair('Resistance',t.resistance)].join('');
 let f=d.fundamental;document.getElementById('fund').innerHTML=[pair('Sector',f.sector),pair('P/E',f.pe),pair('P/B',f.pb),pair('ROE',f.roe),pair('Debt/equity',f.debt_equity),pair('Revenue',f.revenue),pair('Net income',f.net_income),pair('EPS',f.eps)].join('');document.getElementById('fundnote').textContent=f.available?'Provider-reported fields; verify periods and units.':'No fundamentals returned. Add an eligible FMP key/plan. The app will not invent a score.';
@@ -302,11 +374,11 @@ async function renderPriceChart(points) {
 }
 async function backtest(){let btn=document.getElementById('btbtn'),err=document.getElementById('bterr'),out=document.getElementById('btresult');btn.disabled=true;btn.textContent='Testing historical candles…';err.textContent='';out.innerHTML='';try{let d=await api('/api/backtest',{symbol:document.getElementById('bsymbol').value,exchange:document.getElementById('bexchange').value,lookback_days:+document.getElementById('lookback').value,initial_capital:+document.getElementById('bcapital').value});let metrics=[pair('Period',d.period_start+' to '+d.period_end),pair('Ending capital','₹'+fmt(d.ending_capital)),pair('Net P&L','₹'+fmt(d.net_pnl)),pair('Return',fmt(d.return_pct)+'%'),pair('Closed trades',d.trades),pair('Win rate',fmt(d.win_rate)+'%'),pair('Profit factor',fmt(d.profit_factor)),pair('Max drawdown',fmt(d.max_drawdown_pct)+'%')].join('');let rows=d.trade_log.map(t=>`<tr><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${t.qty}</td><td>₹${fmt(t.entry)}</td><td>₹${fmt(t.exit)}</td><td>${t.exit_reason}</td><td>${t.pnl>=0?'+':''}₹${fmt(t.pnl)}</td></tr>`).join('');out.innerHTML=`<div class="grid" style="margin-top:14px">${metrics}</div><p class="hint">${d.method}</p><h3>Recent closed trades</h3><div class="scroll" role="region" aria-label="Closed trades" tabindex="0"><table><thead><tr><th>Entry</th><th>Exit</th><th>Qty</th><th>Entry price</th><th>Exit price</th><th>Reason</th><th>P&L</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No trades generated in this period.</td></tr>'}</tbody></table></div><p class="hint">Backtest excludes brokerage, STT, GST, stamp duty, slippage, dividends and corporate-action adjustments. Daily candles cannot reveal the intraday order in which stop/target were hit; the simulator assumes stop first when both occur.</p>`}catch(e){err.textContent=e.message}finally{btn.disabled=false;btn.textContent='Run backtest'}}
 async function scanUniverse(body) {
-  const aggregate = {universe_checked: 0, successful: 0, failed: 0, top10: []};
+  const aggregate = {universe_checked: 0, successful: 0, filtered: 0, failed: 0, top10: []};
   let offset = 0;
   do {
     const batch = await api('/api/scan', {...body, offset});
-    for (const key of ['universe_checked', 'successful', 'failed']) aggregate[key] += batch[key];
+    for (const key of ['universe_checked', 'successful', 'filtered', 'failed']) aggregate[key] += batch[key] ?? 0;
     aggregate.generated_at = batch.generated_at;
     aggregate.method = batch.method;
     aggregate.note = batch.note;
@@ -317,7 +389,46 @@ async function scanUniverse(body) {
   } while (offset != null);
   return aggregate;
 }
-async function scan(){let btn=document.getElementById('scanbtn'),e=document.getElementById('scanerr');btn.disabled=true;btn.textContent='Scanning universe…';e.textContent='';document.getElementById('scanresults').innerHTML='';document.getElementById('scanmeta').textContent='';try{let d=await scanUniverse({exchange:document.getElementById('sex').value,capital:+document.getElementById('scapital').value,risk_pct:+document.getElementById('srisk').value,holding_days:+document.getElementById('sdays').value,limit:10});document.getElementById('scanmeta').textContent=`Generated ${d.generated_at}. Checked ${d.universe_checked}; successful ${d.successful}; failed ${d.failed}.`;document.getElementById('scanresults').innerHTML='<table><thead><tr><th>Rank</th><th>Stock</th><th>LTP</th><th>Scan score</th><th>Tech</th><th>RSI</th><th>Signal</th></tr></thead><tbody>'+d.top10.map((x,i)=>`<tr><td>${i+1}</td><td><b>${escapeHtml(x.symbol)}</b></td><td>₹${fmt(x.price)}</td><td>${x.scanner_score}</td><td>${x.technical.score}</td><td>${fmt(x.technical.rsi)}</td><td>${x.scanner_status}</td></tr>`).join('')+`</tbody></table><p class="hint">${escapeHtml(d.method)}<br>${escapeHtml(d.note)}</p>`; }catch(x){e.textContent=x.message}finally{btn.disabled=false;btn.textContent='Run daily scanner'}}
+async function scan() {
+  const button = document.getElementById('scanbtn');
+  const error = document.getElementById('scanerr');
+  const meta = document.getElementById('scanmeta');
+  const results = document.getElementById('scanresults');
+  const filters = selectedFilters();
+  lockResearchFilters(1);
+  button.disabled = true;
+  button.textContent = 'Scanning universe…';
+  error.textContent = '';
+  results.replaceChildren();
+  meta.textContent = '';
+  try {
+    const data = await scanUniverse({
+      ...filters, capital: +document.getElementById('scapital').value, risk_pct: +document.getElementById('srisk').value,
+      holding_days: +document.getElementById('sdays').value, limit: 10
+    });
+    const market = filters.exchange === 'BOTH' ? 'NSE & BSE' : filters.exchange;
+    meta.textContent = `${market} · Checked ${data.universe_checked} · Matched ${data.successful - data.filtered} · Failed ${data.failed}`;
+    if (!data.top10.length) {
+      results.innerHTML = '<p class="hint">No listings matched the selected filters.</p>';
+      return;
+    }
+    const rows = data.top10.map((stock, index) => {
+      const rate = stock.strategy_filter;
+      return `<tr><td>${index + 1}</td><td><b>${escapeHtml(stock.symbol)}</b></td><td>${escapeHtml(stock.exchange ?? '')}</td>
+        <td>₹${fmt(stock.price)}</td><td>${rate ? `${fmt(rate.win_rate)}% (${rate.trades})` : 'Unavailable'}</td>
+        <td>${stock.scanner_score}</td><td>${stock.technical.score}</td><td>${fmt(stock.technical.rsi)}</td><td>${stock.scanner_status}</td></tr>`;
+    });
+    results.innerHTML = `<table><thead><tr><th>Rank</th><th>Stock</th><th>Market</th><th>LTP</th><th>Win rate (trades)</th>
+      <th>Scan score</th><th>Tech</th><th>RSI</th><th>Signal</th></tr></thead><tbody>${rows.join('')}</tbody></table>
+      <p class="hint">${escapeHtml(data.method)}<br>${escapeHtml(data.note)}</p>`;
+  } catch (failure) {
+    error.textContent = failure.message;
+  } finally {
+    lockResearchFilters(-1);
+    button.disabled = false;
+    button.textContent = 'Run daily scanner';
+  }
+}
 async function refreshInstruments() {
   const button = document.getElementById('refreshbtn');
   const status = document.getElementById('setupmsg');

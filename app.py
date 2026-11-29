@@ -1,5 +1,5 @@
 import os, math, json, datetime, time
-from typing import Optional, List
+from typing import Optional, List, Literal
 from contextvars import ContextVar
 from fastapi import Request
 from fastapi.responses import RedirectResponse
@@ -8,7 +8,7 @@ import numpy as np
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
@@ -59,15 +59,6 @@ _OAUTH_STATE=None
 FMP_KEY=os.getenv("FMP_API_KEY","").strip()
 _SESSION=None
 _SESSION_DAY=None
-
-class AnalyzeRequest(BaseModel):
-    symbol:str
-    exchange:str="NSE"
-    capital:float=100000
-    risk_pct:float=1.0
-    holding_days:int=15
-    average_buy_price:Optional[float]=None
-    quantity_held:Optional[int]=None
 
 def read_access_token():
     if HOSTED: return browser_token.get()
@@ -259,8 +250,9 @@ def make_plan(price,ta,capital,risk_pct,days):
       "suggested_quantity":qty,"estimated_position_value":round(qty*price,2),
       "max_loss_at_stop":round(qty*per,2),"holding_days":days}
 
-def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15):
-    df=candle_df(symbol,exchange,inst); ta=technical_analysis(df); f=fundamentals(symbol,exchange)
+def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15,technical=None):
+    ta=technical if technical is not None else technical_analysis(candle_df(symbol,exchange,inst))
+    f=fundamentals(symbol,exchange)
     qd=get_ltp(inst); price=float(qd.get("last_price") or ta["last_close"])
     prev=ta["last_close"]; chg=(price-prev)/prev*100 if prev else 0
     fscore=None
@@ -280,9 +272,13 @@ def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15):
       "data_source":"Upstox API","technical":ta,"fundamental":f,"fundamental_score":fscore,
       "verdict":verdict,"trade_plan":plan}
 
-class AnalyzeRequest(BaseModel):
+class ResearchFilters(BaseModel):
+    strategy: Literal["standard", "high"] | None = None
+    min_win_rate: float = Field(default=80, ge=0, le=100)
+
+class AnalyzeRequest(ResearchFilters):
     symbol:str; exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15
-class ScanRequest(BaseModel):
+class ScanRequest(ResearchFilters):
     exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15; limit:int=10
     offset: int = 0
 
@@ -370,18 +366,78 @@ def logout_upstox():
     except Exception as e: raise HTTPException(500,str(e))
     return {"status":"ok","message":"Local Upstox token removed."}
 
+def research_exchanges(exchange):
+    market = exchange.upper()
+    if market == "BOTH":
+        return ("NSE", "BSE")
+    if market not in ("NSE", "BSE"):
+        raise HTTPException(400, "Choose NSE, BSE, or both.")
+    return (market,)
+
+
+def evaluate_stock(symbol, exchange, instrument, req, *, scanner=False):
+    args = (symbol, exchange, instrument, req.capital, req.risk_pct, req.holding_days)
+    if req.strategy is None:
+        return analyze_one(*args)
+    candles = candle_df(symbol, exchange, instrument)
+    technical = technical_analysis(candles)
+    if scanner and req.strategy == "high" and technical["score"] < 75:
+        return None
+    history = simulate_backtest(candles, symbol, exchange, 365, req.capital)
+    trades = history["trades"] if history else 0
+    wins = history["winning_trades"] if history else 0
+    qualified = bool(trades and wins * 100 >= req.min_win_rate * trades
+                     and (req.strategy != "high" or technical["score"] >= 75))
+    if scanner and not qualified:
+        return None
+    result = analyze_one(*args, technical=technical)
+    result["strategy_filter"] = {
+        "strategy": req.strategy, "minimum": req.min_win_rate, "matched": qualified,
+        "trades": trades, "win_rate": history["win_rate"] if trades else None,
+    }
+    if not qualified and result["verdict"] == "BUY CANDIDATE":
+        result["verdict"] = "WAIT / HOLD"
+    return result
+
+
 @app.post("/api/analyze")
 def analyze(req:AnalyzeRequest):
-    s=req.symbol.strip().upper(); ex=req.exchange.upper()
-    inst=resolve_instrument(s,ex)
-    if not inst: raise HTTPException(400,f"{ex}:{s} not found in instruments.json. Refresh the Upstox instrument master from the Settings panel.")
-    try: return analyze_one(s,ex,inst,req.capital,req.risk_pct,req.holding_days)
-    except Exception as e: raise HTTPException(502,str(e))
+    symbol = req.symbol.strip().upper()
+    exchanges = research_exchanges(req.exchange)
+    universe = available_instruments()
+    listings = [(exchange, universe[f"{exchange}:{symbol}"]) for exchange in exchanges
+                if f"{exchange}:{symbol}" in universe]
+    if not listings:
+        raise HTTPException(400, f"{symbol} was not found in the selected market.")
+    results = []
+    errors = []
+    for exchange, instrument in listings:
+        try:
+            results.append(evaluate_stock(symbol, exchange, instrument, req))
+        except Exception as error:
+            errors.append({"exchange": exchange, "error": str(error)})
+    if not results:
+        raise HTTPException(502, errors[0]["error"])
+    results.sort(key=lambda item: (item.get("strategy_filter", {}).get("matched", True),
+                                  item["technical"]["score"]), reverse=True)
+    selected = dict(results[0])
+    if len(exchanges) > 1:
+        selected["listings"] = [
+            {"exchange": item["exchange"], "technical_score": item["technical"]["score"],
+             "strategy_filter": item.get("strategy_filter")} for item in results
+        ]
+        selected["listing_errors"] = errors
+    return selected
+
 
 @app.post("/api/scan")
 def scan(req:ScanRequest):
-    ex=req.exchange.upper(); universe=available_instruments()
-    items=[(k.split(":",1)[1],v) for k,v in universe.items() if k.startswith(ex+":") and v.get("tradingsymbol")]
+    ex = req.exchange.upper()
+    exchanges = research_exchanges(ex)
+    universe = available_instruments()
+    items = [(exchange, symbol, instrument) for key, instrument in universe.items()
+             for exchange, symbol in [key.split(":", 1)]
+             if exchange in exchanges and instrument.get("tradingsymbol")]
     if not items: raise HTTPException(400,"No Upstox instruments configured. Use Refresh instruments first.")
     next_offset = None
     if HOSTED:
@@ -390,11 +446,14 @@ def scan(req:ScanRequest):
         stop = offset + 5
         next_offset = stop if stop < len(items) else None
         items = items[offset:stop]
-    results=[]; errors=[]
+    results=[]; errors=[]; filtered=0
     # Conservative serial requests; respect broker rate limits and avoid bursts.
-    for sym,inst in items:
+    for exchange,sym,inst in items:
         try:
-            a=analyze_one(sym,ex,inst,req.capital,req.risk_pct,req.holding_days)
+            a=evaluate_stock(sym,exchange,inst,req,scanner=True)
+            if a is None:
+                filtered += 1
+                continue
             ta=a["technical"]
             # Score ranks momentum/trend/liquidity; fundamentals are displayed but unavailable data is not fabricated.
             if ta["avg_volume_20d"] and ta["avg_volume_20d"]>0:
@@ -407,11 +466,12 @@ def scan(req:ScanRequest):
         except Exception as e:
             if HOSTED and "Upstox access token expired" in str(e):
                 raise HTTPException(401, str(e)) from e
-            errors.append({"symbol":sym,"error":str(e)})
-        time.sleep(0.15)
+            errors.append({"symbol":sym,"exchange":exchange,"error":str(e)})
+        finally:
+            time.sleep(0.15)
     results.sort(key=lambda x:x["scanner_score"],reverse=True)
     return {"exchange":ex,"generated_at":datetime.datetime.now().astimezone().isoformat(),
-      "next_offset":next_offset, "universe_checked":len(items),"successful":len(results),"failed":len(errors),
+      "next_offset":next_offset, "universe_checked":len(items),"successful":len(results)+filtered,"filtered":filtered,"failed":len(errors),
       "top10":results[:max(1,min(req.limit,10))],"errors":errors[:20],
       "method":"Technical momentum, trend and relative volume ranking. Fundamentals shown separately where licensed data is available.",
       "note":"Scanner results are candidates for manual review, not automatic buy instructions. No orders are placed."}
@@ -419,11 +479,18 @@ def scan(req:ScanRequest):
 
 def run_backtest(symbol, exchange, inst, lookback_days, initial_capital):
     """Conservative daily-bar EMA crossover test; entry next session, stop checked before target."""
-    df=candle_df(symbol,exchange,inst).copy()
+    result = simulate_backtest(candle_df(symbol,exchange,inst), symbol, exchange, lookback_days, initial_capital)
+    if result is None:
+        raise RuntimeError("Not enough daily candles for a meaningful backtest (need at least 80).")
+    return result
+
+
+def simulate_backtest(candles, symbol, exchange, lookback_days, initial_capital):
+    df = candles.copy()
     cutoff=pd.Timestamp.now(tz=None)-pd.Timedelta(days=max(180,min(int(lookback_days),1800)))
     df=df[df["date"]>=cutoff].reset_index(drop=True)
     if len(df)<80:
-        raise RuntimeError("Not enough daily candles for a meaningful backtest (need at least 80).")
+        return None
     df["ema9"]=df.close.ewm(span=9,adjust=False).mean()
     df["ema21"]=df.close.ewm(span=21,adjust=False).mean()
     df["sma50"]=df.close.rolling(50).mean()
@@ -446,8 +513,8 @@ def run_backtest(symbol, exchange, inst, lookback_days, initial_capital):
                 trades.append({k:v for k,v in position.items() if k!="entry_index"}|{"exit_date":str(row.date)[:10],"exit":round(exit_price,2),
                     "pnl":round(pnl,2),"return_pct":round(pnl/(position["entry"]*position["qty"])*100,2),"exit_reason":reason})
                 position=None
-        if position is None and prev.ema9<=prev.ema21 and row.ema9>row.ema21 and row.close>row.sma50 and pd.notna(row.atr):
-            entry_i=min(i+1,len(df)-1); entry=float(df.iloc[entry_i].open)
+        if i + 1 < len(df) and position is None and prev.ema9<=prev.ema21 and row.ema9>row.ema21 and row.close>row.sma50 and pd.notna(row.atr):
+            entry_i=i+1; entry=float(df.iloc[entry_i].open)
             stop=max(entry-2*float(row.atr),entry*.93); risk=entry-stop
             if risk>0 and cash>0:
                 qty=min(math.floor((cash*.01)/risk),math.floor(cash/entry))
@@ -469,7 +536,7 @@ def run_backtest(symbol, exchange, inst, lookback_days, initial_capital):
     return {"symbol":symbol,"exchange":exchange,"period_start":str(df.iloc[0].date)[:10],"period_end":str(df.iloc[-1].date)[:10],
         "initial_capital":round(initial_capital,2),"ending_capital":round(cash,2),"net_pnl":round(cash-initial_capital,2),
         "return_pct":round((cash/initial_capital-1)*100,2) if initial_capital else 0,"trades":len(trades),
-        "win_rate":round(len(wins)/len(trades)*100,1) if trades else 0,
+        "winning_trades":len(wins), "win_rate":round(len(wins)/len(trades)*100,1) if trades else 0,
         "profit_factor":round(gp/gl,2) if gl else (None if not gp else "∞"),"max_drawdown_pct":round(max_dd,2),
         "trade_log":trades[-30:],"method":"Daily EMA 9/21 bullish crossover above SMA50; next-session open entry; 2x ATR stop and 2R target; stop assumed first if both levels trade within one daily candle. Brokerage, taxes, slippage and corporate-action adjustments are not modelled."}
 
