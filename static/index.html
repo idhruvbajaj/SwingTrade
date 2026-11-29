@@ -82,7 +82,7 @@ input, select {
 .research-output { margin-top: 20px; }
 .error { color: var(--danger); font-size: .875rem; }
 .error:empty, .hint:empty { display: none; }
-#scanmeta, #setupmsg { margin-top: 12px; }
+#setupmsg { margin-top: 12px; }
 .metric, .row {
   min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--raised);
 }
@@ -283,12 +283,19 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 <div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
 <section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden">
   <h2>Automatic bullish reversal scan</h2>
+  <div id="scanner-connection" class="metric" hidden>
+    <p id="scanner-connection-message" role="status"></p>
+    <div class="action-row">
+      <button id="scanner-connect" type="button">Connect broker</button>
+      <button id="scanner-use-other" type="button" hidden></button>
+    </div>
+  </div>
   <p class="hint">Checks current Nifty 50 stocks on NSE. A match reclaimed its 20-day EMA within the last three completed sessions with volume at least 1.2× average, positive momentum, and price above the 50-day SMA. These are technical signals.</p>
   <div class="action-row"><button id="reversal-start" type="button">Scan Nifty 50</button><button id="reversal-stop" type="button" hidden>Stop scan</button></div>
   <p class="hint" id="reversal-status" role="status"></p>
   <div class="scroll" id="reversal-results" role="region" aria-label="Bullish reversal matches" tabindex="0"></div>
   <h3>Fast watchlist scan</h3>
-  <p class="hint">Check up to 10 symbols for trend-pullback signals using completed daily candles. Results are research signals. The full scanner requires additional verification before a trade qualifies.</p>
+  <p class="hint">Check up to 10 symbols for trend-pullback signals using completed daily candles. Results are research signals.</p>
   <form id="watchlist-form">
     <label for="watchlist-symbols">Symbols separated by commas or spaces</label>
     <input id="watchlist-symbols" maxlength="250" required autocapitalize="characters" autocomplete="off" spellcheck="false" value="SUZLON, RELIANCE, TCS, INFY, HDFCBANK">
@@ -304,12 +311,6 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
       <div><label for="evidence-sector">Sector index (optional)</label><input id="evidence-sector" maxlength="55" placeholder="e.g. Nifty Bank"></div>
     </div><div class="action-row"><button type="submit">Check evidence</button></div></form>
     <p class="hint" id="evidence-status" role="status"></p><div id="evidence-results"></div>
-  </details>
-  <details class="research-settings">
-    <summary>Full Top 10 scanner</summary>
-    <form data-action="scanner"><div class="action-row"><button id="scanbtn" type="submit">Check full scan</button><div id="scanerr" class="error" role="alert"></div></div></form>
-    <div id="scanmeta" class="hint" role="status"></div>
-    <div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div>
   </details>
 </section>
 <section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the chosen signal with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="backtest-strategy">Backtest strategy</label><select id="backtest-strategy"><option value="bullish_reversal">Bullish Reversal</option><option value="trend_pullback">High Win-Rate Trend Pullback</option></select></div><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="backtest-cost">Estimated costs per side (bps, optional)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include fees and slippage"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
@@ -490,6 +491,7 @@ function renderBrokerHealth() {
     'Angel One needs an ANGEL_ONE_API_KEY in the server environment.';
   angelSignIn.hidden = !brokerHealth.angel_configured || Boolean(brokerHealth.angel_connected);
   angelDisconnect.hidden = !brokerHealth.angel_connected;
+  syncScannerConnection();
 }
 
 async function refreshBrokerHealth() {
@@ -511,8 +513,8 @@ function selectMarketProvider(value) {
   hasAnalysis = false;
   document.getElementById('research-output').hidden = true;
   document.getElementById('output').classList.add('hidden');
-  for (const id of ['watchlist-results','scanresults','btresult','evidence-results']) document.getElementById(id).replaceChildren();
-  for (const id of ['watchlist-status','scanmeta','evidence-status','research-message']) document.getElementById(id).textContent = '';
+  for (const id of ['watchlist-results','btresult','evidence-results']) document.getElementById(id).replaceChildren();
+  for (const id of ['watchlist-status','evidence-status','research-message']) document.getElementById(id).textContent = '';
   document.dispatchEvent(new Event('swingtrade:provider-change'));
 }
 providerPicker.addEventListener('change', () => selectMarketProvider(providerPicker.value));
@@ -742,7 +744,7 @@ function renderResearchReport({analysis, evidence, company, symbol, exchange, di
     </section>`;
 }
 
-const actions = {single: analyse, scanner: scan, backtest};
+const actions = {single: analyse, backtest};
 for (const form of document.querySelectorAll('[data-action]')) {
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -763,12 +765,46 @@ function newsSource(value) {
   return '';
 }
 const pair=(k,v)=>`<div class="row"><span class="muted">${k}</span><b>${escapeHtml(fmt(v))}</b></div>`;
+function scannerBrokerConnected() {
+  return Boolean(providerPicker.value === 'angel' ? brokerHealth.angel_connected : brokerHealth.connected);
+}
+function syncScannerConnection() {
+  const banner = document.getElementById('scanner-connection');
+  const connect = document.getElementById('scanner-connect');
+  const switchButton = document.getElementById('scanner-use-other');
+  const angelSelected = providerPicker.value === 'angel';
+  const name = candleProviderLabel();
+  banner.hidden = scannerBrokerConnected();
+  connect.textContent = `Connect ${name}`;
+  document.getElementById('scanner-connection-message').textContent =
+    `Connect ${name} to scan stocks or check evidence.`;
+  switchButton.hidden = !(angelSelected ? brokerHealth.connected : brokerHealth.angel_connected);
+  switchButton.textContent = angelSelected ? 'Use connected Upstox' : 'Use connected Angel One';
+}
+
+function requireScannerConnection() {
+  if (scannerBrokerConnected()) return true;
+  syncScannerConnection();
+  document.getElementById('scanner-connect').focus();
+  return false;
+}
+
+document.getElementById('scanner-connect').addEventListener('click', () => primaryConnect.click());
+document.getElementById('scanner-use-other').addEventListener('click', () =>
+  selectMarketProvider(providerPicker.value === 'angel' ? 'upstox' : 'angel'));
+
 async function api(path, body, signal) {
+  const requestedProvider = providerPicker.value;
   const response = await fetch(path, {
-    method: 'POST', headers: {'Content-Type': 'application/json', 'X-SwingTrade-Provider': providerPicker.value}, body: JSON.stringify(body), signal
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-SwingTrade-Provider': requestedProvider}, body: JSON.stringify(body), signal
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
+    if (response.status === 401 && path.startsWith('/api/scan/') && requestedProvider === providerPicker.value) {
+      if (requestedProvider === 'angel') brokerHealth.angel_connected = false;
+      else brokerHealth.connected = false;
+      renderBrokerHealth();
+    }
     throw new Error(typeof data?.detail === 'string' ? data.detail : `Request failed (HTTP ${response.status}). Try again.`);
   }
   return data;
@@ -995,7 +1031,7 @@ function maybeStartReversalScan() {
 }
 
 async function runReversalScan() {
-  if (isPagesPreview || reversalRequest) return;
+  if (isPagesPreview || reversalRequest || !requireScannerConnection()) return;
   const controller = new AbortController();
   reversalRequest = controller;
   const matches = [];
@@ -1071,7 +1107,7 @@ watchlistInput.addEventListener('input', clearWatchlist);
 
 watchlistForm.addEventListener('submit', async event => {
   event.preventDefault();
-  if (isPagesPreview) return;
+  if (isPagesPreview || !requireScannerConnection()) return;
   clearWatchlist();
   const symbols = [...new Set(watchlistInput.value.trim().toUpperCase().split(/[\s,]+/).filter(Boolean))];
   if (!symbols.length || symbols.length > 10) {
@@ -1107,68 +1143,6 @@ watchlistForm.addEventListener('submit', async event => {
   }
 });
 
-async function scanUniverse(body) {
-  const aggregate = {universe_checked: 0, successful: 0, filtered: 0, failed: 0, top10: []};
-  let offset = 0;
-  do {
-    const batch = await api('/api/scan', {...body, offset});
-    for (const key of ['universe_checked', 'successful', 'filtered', 'failed']) aggregate[key] += batch[key] ?? 0;
-    aggregate.generated_at = batch.generated_at;
-    aggregate.method = batch.method;
-    aggregate.note = batch.note;
-    aggregate.blocked = batch.blocked;
-    aggregate.top10 = [...aggregate.top10, ...batch.top10]
-      .sort((a, b) => b.scanner_score - a.scanner_score).slice(0, body.limit);
-    offset = batch.next_offset;
-    document.getElementById('scanmeta').textContent = `Checked ${aggregate.universe_checked} symbols…`;
-  } while (offset != null);
-  return aggregate;
-}
-async function scan() {
-  const button = document.getElementById('scanbtn');
-  const error = document.getElementById('scanerr');
-  const meta = document.getElementById('scanmeta');
-  const results = document.getElementById('scanresults');
-  const filters = selectedFilters();
-
-  button.disabled = true;
-  button.textContent = 'Scanning universe…';
-  error.textContent = '';
-  results.replaceChildren();
-  meta.textContent = '';
-  try {
-    const data = await scanUniverse({
-      ...filters, limit: 10
-    });
-    const market = filters.exchange === 'BOTH' ? 'NSE & BSE' : filters.exchange;
-    if (data.blocked) {
-      meta.textContent = data.note;
-      results.textContent = 'NO QUALIFYING TRADE – DO NOT FORCE A TRADE.';
-      return;
-    }
-    meta.textContent = `${market} · Checked ${data.universe_checked} · Matched ${data.successful - data.filtered} · Failed ${data.failed}`;
-    if (!data.top10.length) {
-      results.textContent = 'NO QUALIFYING TRADE – DO NOT FORCE A TRADE.';
-      if (data.note) results.append(Object.assign(document.createElement('p'), {className:'hint', textContent:data.note}));
-      return;
-    }
-    const rows = data.top10.map((stock, index) => {
-      const rate = stock.strategy_filter;
-      return `<tr><td>${index + 1}</td><td><b>${escapeHtml(stock.symbol)}</b></td><td>${escapeHtml(stock.exchange ?? '')}</td>
-        <td>₹${fmt(stock.price)}</td><td>${rate ? `${fmt(rate.win_rate)}% (${rate.trades})` : 'Unavailable'}</td>
-        <td>${stock.scanner_score}</td><td>${stock.technical.score}</td><td>${fmt(stock.technical.rsi)}</td><td>${stock.scanner_status}</td></tr>`;
-    });
-    results.innerHTML = `<table><thead><tr><th>Rank</th><th>Stock</th><th>Market</th><th>LTP</th><th>Win rate (trades)</th>
-      <th>Scan score</th><th>Tech</th><th>RSI</th><th>Signal</th></tr></thead><tbody>${rows.join('')}</tbody></table>
-      <p class="hint">${escapeHtml(data.method)}<br>${escapeHtml(data.note)}</p>`;
-  } catch (failure) {
-    error.textContent = failure.message;
-  } finally {
-
-    button.disabled = false;
-    button.textContent = 'Check full scan';
-  }
-}
 async function refreshInstruments() {
   const button = document.getElementById('refreshbtn');
   const status = document.getElementById('setupmsg');

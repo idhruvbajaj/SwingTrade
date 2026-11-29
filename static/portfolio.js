@@ -419,7 +419,7 @@
 
   $('evidence-form').addEventListener('submit', async event => {
     event.preventDefault();
-    if (isPagesPreview) return;
+    if (isPagesPreview || !requireScannerConnection()) return;
     const status = $('evidence-status');
     const symbol = normalize($('evidence-symbol').value);
     const sector = $('evidence-sector').value.trim();
@@ -449,7 +449,7 @@
         list.append(...eventItems);
         $('evidence-results').append(list);
       }
-      status.textContent = `Source: ${data.source}. Full scanner qualification remains unverified.`;
+      status.textContent = `Source: ${data.source}. This evidence does not qualify a trade by itself.`;
     } catch (error) { status.textContent = error.message; }
     finally { button.disabled = false; }
   });
