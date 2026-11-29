@@ -514,7 +514,7 @@ class Review(BaseModel):
 def ai_review(listing, checks):
     source = "OpenAI"
     result = {"source": source, "evidence": {}, "issues": []}
-    key = os.getenv("OPENAI_API_KEY")
+    key = os.getenv("OPENAI_API_KEY", "").strip()
     articles = checks["news"]["evidence"].get("articles", [])
     selected_articles = {}
     per_channel = {}
@@ -553,7 +553,13 @@ def ai_review(listing, checks):
                 ],
             })
         if not response.ok:
-            raise RuntimeError(f"AI API HTTP {response.status_code}")
+            try:
+                info = response.json().get("error") or {}
+                code = str(info.get("code") or info.get("type") or "")
+            except SOURCE_ERRORS:
+                code = ""
+            suffix = f" ({code})" if re.fullmatch(r"[a-zA-Z0-9_-]{1,80}", code) else ""
+            raise RuntimeError(f"OpenAI HTTP {response.status_code}{suffix}")
         answer = response.json()["choices"][0]
         if answer["finish_reason"] != "stop" or answer["message"].get("refusal"):
             raise ValueError("AI response was refused or incomplete")

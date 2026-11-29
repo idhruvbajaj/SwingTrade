@@ -1328,7 +1328,17 @@ def advanced_scan(req: AdvancedScanRequest):
 
     result = parallel_market(evaluate, batch, max_workers=3 if use_angel else 8)
     next_offset = req.offset + len(batch)
+    setup_issues = []
+    if not read_access_token():
+        setup_issues.append("Connect Upstox for company financial statements.")
+    if not os.getenv("OPENAI_API_KEY", "").strip():
+        setup_issues.append("OPENAI_API_KEY is missing on the server.")
+    if not os.getenv("SCANNER_NEWS_URL", "").strip():
+        setup_issues.append("SCANNER_NEWS_URL is missing. Full 90-day media, investor-relations and regulator coverage is unavailable.")
+    if not os.getenv("SCANNER_FILINGS_URL", "").strip():
+        setup_issues.append("SCANNER_FILINGS_URL is missing. The quarterly EPS fallback is unavailable.")
     return {"results": [row["result"] for row in result if row.get("result")],
+            "setup_issues": setup_issues,
             "checked": len(batch), "total": len(universe), "unavailable": sum(bool(row.get("unavailable")) for row in result),
             "next_offset": next_offset if next_offset < len(universe) else None, "source": source}
 

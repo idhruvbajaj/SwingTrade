@@ -34,21 +34,31 @@
     check.issues.some(issue => issue.kind === 'stale') ? 'Outdated' :
     check.issues.length ? 'Incomplete' : 'Completed';
 
+  function verificationIssues(report) {
+    return [...Object.values(report?.checks ?? {}).flatMap(check => check.issues),
+      ...(report?.quote_issues ?? [])];
+  }
+
   function renderScan() {
     const headings = '<th>Rank</th><th>Stock</th><th>Latest price / time</th><th>Technical /40</th><th>Fundamental /30</th><th>Volume /10</th><th>News /10</th><th>Market &amp; sector /10</th><th>Rank /100</th><th>Verification status</th><th>Checks</th><th>Report</th>';
     scans.innerHTML = ['Early-stage bullish reversals', 'Confirmed bullish reversals'].map((title,index) => {
       const entries = advancedShortlist.map((item,rank) => ({...item,rank:rank+1})).filter(item => (item.stage === 'Confirmed') === Boolean(index));
       const rows = entries.map(item => {
         const quote = item.detail?.quote;
-        return `<tr><td>${item.rank}</td><th scope="row">${value(item.exchange)}:${value(item.symbol)}</th>
-          <td>${value(money(quote?.ltp))} · ${value(dateTime(quote?.last_trade_time))}</td>
-          ${['technical','fundamental','volume','news','market_sector','total'].map(key => `<td>${value(item.score?.[key])}</td>`).join('')}
-          <td>${value(item.detail?.qualification ?? failed)}</td>
-          <td>${[['Technical','technical'],['Fundamental','fundamental'],['News','news'],['AI','ai']]
+        const issues = verificationIssues(item.detail);
+        const problem = issues.find(issue => issue.kind === 'error') ?? issues[0];
+        const reason = item.detailError ?? (problem ? `${problem.source}: ${problem.error}` : null);
+        return `<tr><td><span class="scan-label hint">Rank</span>${item.rank}</td><th scope="row">${value(item.exchange)}:${value(item.symbol)}</th>
+          <td><span class="scan-label hint">Last trade</span>${value(money(quote?.ltp))} · ${value(dateTime(quote?.last_trade_time))}</td>
+          ${['technical','fundamental','volume','news','market_sector'].map(key => `<td class="scan-component">${value(item.score?.[key])}</td>`).join('')}
+          <td><span class="scan-label hint">Score /100</span>${value(item.score?.total)}</td>
+          <td class="scan-wide verification-status">${value(item.detail?.qualification ?? failed)}
+            ${reason ? `<small class="verification-error">${value(reason)}</small>` : ''}</td>
+          <td class="scan-wide">${[['Technical','technical'],['Fundamental','fundamental'],['News','news'],['AI','ai']]
             .map(([label,key]) => `${label} ${checkLabel(item.detail?.checks[key])}`).join('<br>')}</td>
-          <td><button type="button" class="advanced-candidate" data-rank="${item.rank - 1}">VIEW VERIFICATION REPORT</button></td></tr>`;
+          <td class="scan-wide"><button type="button" class="advanced-candidate" data-rank="${item.rank - 1}">VIEW VERIFICATION REPORT</button></td></tr>`;
       });
-      return `<h3>${title}</h3>${rows.length ? `<div class="scroll" tabindex="0" role="region" aria-label="${title}"><table><thead><tr>${headings}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="hint">No matches in this stage.</p>'}`;
+      return `<h3>${title}</h3>${rows.length ? `<div class="scroll" tabindex="0" role="region" aria-label="${title}"><table class="scan-table"><thead><tr>${headings}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="hint">No matches in this stage.</p>'}`;
     }).join('');
   }
 
@@ -75,6 +85,7 @@
       advancedShortlist = [];
       clear(scans);
       clear(details);
+      $('scanner-setup-issues').hidden = true;
     }
     const progress = scanProgress;
     const active = new Set();
@@ -122,6 +133,13 @@
       while (progress.offset !== null && !control.signal.aborted) {
         const batch = await api('/api/scan/advanced',{...params,offset:progress.offset},control.signal);
         if (control.signal.aborted) break;
+        if (Array.isArray(batch.setup_issues) && JSON.stringify(batch.setup_issues) !== progress.setup) {
+          progress.setup = JSON.stringify(batch.setup_issues);
+          const setup = $('scanner-setup-issues');
+          setup.hidden = batch.setup_issues.length === 0;
+          setup.innerHTML = batch.setup_issues.length ? `<details class="portfolio-box"><summary>Verification setup needs attention</summary>
+            <ul>${batch.setup_issues.map(issue => `<li>${value(issue)}</li>`).join('')}</ul></details>` : '';
+        }
         progress.checked += batch.checked;
         progress.unavailable += batch.unavailable;
         progress.total = batch.total;
@@ -199,7 +217,7 @@
       item.score = report.scores;
       const {technical,fundamental,news,ai} = report.checks;
       const articles = news.evidence.articles ?? [];
-      const issues = [...Object.values(report.checks).flatMap(check => check.issues), ...report.quote_issues, ...(report.market?.issues ?? [])];
+      const issues = [...verificationIssues(report), ...(report.market?.issues ?? [])];
       const fields = data => Object.entries(data ?? {}).filter(([key,val]) => !Array.isArray(val) && !key.endsWith('_url') && key !== 'url');
       const bulletList = entries => `<ul>${entries.map(entry => `<li>${value(entry)}</li>`).join('')}</ul>`;
       details.innerHTML = `<section class="panel"><h3>${value(item.company)} · ${value(report.exchange)}:${value(report.symbol)}</h3>
@@ -211,6 +229,11 @@
           ['Fundamental source',fundamental.source], ['Latest quarterly period',fundamental.evidence.quarterly?.period],
           ['Latest annual period',fundamental.evidence.annual?.period], ['Latest news source',articles[0]?.source],
           ['Latest publication date',articles[0]?.publication_date], ['AI verification time',dateTime(ai.evidence.timestamp)]
+        ])}
+        <h3>Ranking breakdown</h3>${grid([
+          ['Technical /40',report.scores?.technical], ['Fundamental /30',report.scores?.fundamental],
+          ['Volume /10',report.scores?.volume], ['News /10',report.scores?.news],
+          ['Market and sector /10',report.scores?.market_sector], ['Total /100',report.scores?.total]
         ])}
         <h3>Completed candles</h3>
         ${Object.entries(technical.evidence).map(([label,data])=>`<h4>${value(label)}</h4>${grid(fields(data))}${data.pivot_dates?.length ? grid([['Swing low dates',data.pivot_dates.join(', ')]]) : ''}`).join('')}
@@ -483,6 +506,7 @@
   document.addEventListener('swingtrade:provider-change',()=>{
     scanRun?.abort(); detailRun?.abort(); backtestRun?.abort();
     scanProgress = undefined;
+    $('scanner-setup-issues').hidden = true;
     advancedShortlist=[];
     clear(scans);clear(details);clear(output);
     status.textContent=btStatus.textContent='';
