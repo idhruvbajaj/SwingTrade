@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1220"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png"><link rel="apple-touch-icon" href="/static/icon-192.png">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1220"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png"><link rel="apple-touch-icon" href="static/icon-192.png">
 <title>SwingTrade AI — Upstox</title><script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 <style>
 :root{--bg:#0b1220;--p:#121d30;--p2:#1a2941;--line:#2a3a54;--txt:#edf3ff;--muted:#9aabc4;--green:#20c997;--red:#ff6978;--yellow:#f3c65e;--blue:#8ab4ff}
@@ -16,6 +16,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 </style></head><body>
 <header><div><div class="brand">SwingTrade <span>AI</span></div><div class="small">Upstox API · NSE / BSE · Swing trading research</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="small" id="health">Checking API…</span><a class="connect-link" href="/auth/upstox/login" style="text-decoration:none">Connect Upstox</a></div></header>
 <main>
+<p id="pages-notice" class="panel hint hidden">This preview needs a running SwingTrade backend and an Upstox connection for stock analysis, scanning, and backtesting.</p>
 <div class="tabs"><button class="tab active" onclick="showTab('single',this)">Stock analysis</button><button class="tab" onclick="showTab('scanner',this)">Daily Top 10 Scanner</button><button class="tab" onclick="showTab('backtest',this)">Strategy backtest</button></div>
 <section id="single" class="panel"><h2>Analyse individual stock</h2><div class="formgrid">
 <div><label>Stock symbol</label><input id="symbol" placeholder="e.g. SUZLON" value="SUZLON"></div>
@@ -51,6 +52,22 @@ if(chart)chart.destroy();chart=new Chart(document.getElementById('chart'),{type:
 async function backtest(){let btn=document.getElementById('btbtn'),err=document.getElementById('bterr'),out=document.getElementById('btresult');btn.disabled=true;btn.textContent='Testing historical candles…';err.textContent='';out.innerHTML='';try{let d=await api('/api/backtest',{symbol:document.getElementById('bsymbol').value,exchange:document.getElementById('bexchange').value,lookback_days:+document.getElementById('lookback').value,initial_capital:+document.getElementById('bcapital').value});let metrics=[pair('Period',d.period_start+' to '+d.period_end),pair('Ending capital','₹'+fmt(d.ending_capital)),pair('Net P&L','₹'+fmt(d.net_pnl)),pair('Return',fmt(d.return_pct)+'%'),pair('Closed trades',d.trades),pair('Win rate',fmt(d.win_rate)+'%'),pair('Profit factor',fmt(d.profit_factor)),pair('Max drawdown',fmt(d.max_drawdown_pct)+'%')].join('');let rows=d.trade_log.map(t=>`<tr><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${t.qty}</td><td>₹${fmt(t.entry)}</td><td>₹${fmt(t.exit)}</td><td>${t.exit_reason}</td><td>${t.pnl>=0?'+':''}₹${fmt(t.pnl)}</td></tr>`).join('');out.innerHTML=`<div class="grid" style="margin-top:14px">${metrics}</div><p class="hint">${d.method}</p><h3>Recent closed trades</h3><div class="scroll"><table><thead><tr><th>Entry</th><th>Exit</th><th>Qty</th><th>Entry price</th><th>Exit price</th><th>Reason</th><th>P&L</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No trades generated in this period.</td></tr>'}</tbody></table></div><p class="hint">Backtest excludes brokerage, STT, GST, stamp duty, slippage, dividends and corporate-action adjustments. Daily candles cannot reveal the intraday order in which stop/target were hit; the simulator assumes stop first when both occur.</p>`}catch(e){err.textContent=e.message}finally{btn.disabled=false;btn.textContent='Run backtest'}}
 async function scan(){let btn=document.getElementById('scanbtn'),e=document.getElementById('scanerr');btn.disabled=true;btn.textContent='Scanning universe…';e.textContent='';document.getElementById('scanresults').innerHTML='';try{let d=await api('/api/scan',{exchange:document.getElementById('sex').value,capital:+document.getElementById('scapital').value,risk_pct:+document.getElementById('srisk').value,holding_days:+document.getElementById('sdays').value,limit:10});document.getElementById('scanmeta').textContent=`Generated ${d.generated_at}. Checked ${d.universe_checked}; successful ${d.successful}; failed ${d.failed}.`;document.getElementById('scanresults').innerHTML='<table><thead><tr><th>Rank</th><th>Stock</th><th>LTP</th><th>Scan score</th><th>Tech</th><th>RSI</th><th>Signal</th></tr></thead><tbody>'+d.top10.map((x,i)=>`<tr><td>${i+1}</td><td><b>${x.symbol}</b></td><td>₹${fmt(x.price)}</td><td>${x.scanner_score}</td><td>${x.technical.score}</td><td>${fmt(x.technical.rsi)}</td><td>${x.scanner_status}</td></tr>`).join('')+'</tbody></table><p class="hint">${d.method}<br>${d.note}</p>'; }catch(x){e.textContent=x.message}finally{btn.disabled=false;btn.textContent='Run daily scanner'}}
 async function refreshInstruments(){let m=document.getElementById('setupmsg');m.textContent='Downloading latest Upstox instrument master…';try{let r=await fetch('/api/instruments/refresh',{method:'POST'});let d=await r.json();if(!r.ok)throw Error(d.detail||'Refresh failed');m.textContent=`Imported ${d.count.toLocaleString()} NSE/BSE equity instruments.`}catch(e){m.textContent=e.message}}
-fetch('/api/health').then(r=>r.json()).then(x=>document.getElementById('health').textContent=x.connected?'Upstox connected':(x.credentials_configured?'Connect Upstox':'Upstox app credentials required')).catch(()=>document.getElementById('health').textContent='Backend offline');
-if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
+const isPagesPreview = /^\/SwingTrade(?:\/|$)/i.test(window.location.pathname);
+if (isPagesPreview) {
+  document.getElementById('health').textContent = 'Dashboard preview';
+  document.getElementById('pages-notice').classList.remove('hidden');
+  document.querySelectorAll('.connect-link').forEach(link => link.style.display = 'none');
+  document.querySelectorAll('section button').forEach(button => {
+    button.disabled = true;
+    button.style.opacity = '.55';
+    button.style.cursor = 'default';
+  });
+} else {
+  const manifest = document.createElement('link');
+  manifest.rel = 'manifest';
+  manifest.href = '/manifest.webmanifest';
+  document.head.append(manifest);
+  fetch('/api/health').then(r=>r.json()).then(x=>document.getElementById('health').textContent=x.connected?'Upstox connected':(x.credentials_configured?'Connect Upstox':'Upstox app credentials required')).catch(()=>document.getElementById('health').textContent='Backend offline');
+  if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
+}
 </script></body></html>
