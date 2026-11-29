@@ -282,7 +282,12 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 </div>
 <div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
 <section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden">
-  <h2>Fast watchlist scan</h2>
+  <h2>Automatic bullish reversal scan</h2>
+  <p class="hint">Checks current Nifty 50 stocks on NSE. A match reclaimed its 20-day EMA within the last three completed sessions with volume at least 1.2× average, positive momentum, and price above the 50-day SMA. These are technical signals.</p>
+  <div class="action-row"><button id="reversal-start" type="button">Scan Nifty 50</button><button id="reversal-stop" type="button" hidden>Stop scan</button></div>
+  <p class="hint" id="reversal-status" role="status"></p>
+  <div class="scroll" id="reversal-results" role="region" aria-label="Bullish reversal matches" tabindex="0"></div>
+  <h3>Fast watchlist scan</h3>
   <p class="hint">Check up to 10 symbols for trend-pullback signals using completed daily candles. Results are research signals. The full scanner requires additional verification before a trade qualifies.</p>
   <form id="watchlist-form">
     <label for="watchlist-symbols">Symbols separated by commas or spaces</label>
@@ -307,7 +312,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
     <div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div>
   </details>
 </section>
-<section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the trend-pullback rules with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="backtest-cost">Estimated costs per side (bps)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include fees and slippage"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
+<section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the chosen signal with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="backtest-strategy">Backtest strategy</label><select id="backtest-strategy"><option value="bullish_reversal">Bullish Reversal</option><option value="trend_pullback">High Win-Rate Trend Pullback</option></select></div><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="backtest-cost">Estimated costs per side (bps, optional)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include fees and slippage"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
 <section id="research" role="tabpanel" aria-labelledby="tab-research" class="panel hidden">
   <h2>Equity research</h2>
   <p class="hint">View a report with prices and technicals from your selected provider, plus Upstox fundamentals and company events when available.</p>
@@ -493,6 +498,7 @@ async function refreshBrokerHealth() {
     if (!response.ok) throw new Error('Connection check failed');
     brokerHealth = await response.json();
     renderBrokerHealth();
+    if (document.getElementById('tab-scanner').getAttribute('aria-selected') === 'true') maybeStartReversalScan();
   } catch {
     document.getElementById('health').textContent = 'Backend offline';
   }
@@ -572,6 +578,7 @@ function showTab(selected, scrollToTop = false) {
   if (scrollToTop && mobileLayout.matches) {
     window.scrollTo(0, 0);
   }
+  if (selected.id === 'tab-scanner') maybeStartReversalScan();
   if (selected.id === 'tab-research' && !researchSymbol.value) {
     researchSymbol.value = document.getElementById('symbol').value.trim();
   }
@@ -756,9 +763,9 @@ function newsSource(value) {
   return '';
 }
 const pair=(k,v)=>`<div class="row"><span class="muted">${k}</span><b>${escapeHtml(fmt(v))}</b></div>`;
-async function api(path, body) {
+async function api(path, body, signal) {
   const response = await fetch(path, {
-    method: 'POST', headers: {'Content-Type': 'application/json', 'X-SwingTrade-Provider': providerPicker.value}, body: JSON.stringify(body)
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-SwingTrade-Provider': providerPicker.value}, body: JSON.stringify(body), signal
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
@@ -795,15 +802,18 @@ async function analyse() {
   }
 }
 function showValidation(history) {
-  if (!history) return '<p class="hint">BACKTEST NOT POSSIBLE – WIN RATE NOT VERIFIED. Supply trading costs and sufficient historical candles.</p>';
+  if (!history) return '<p class="hint">BACKTEST NOT POSSIBLE – WIN RATE NOT VERIFIED. Fewer than 60 test sessions remain after indicator warm-up.</p>';
   const periods = [['Earlier period', history.development], ['Out of sample', history.out_of_sample]];
-  return `<p class="hint">Holdout starts ${escapeHtml(history.holdout_start)} · Costs ${fmt(history.cost_bps_per_side)} bps per side · ${history.verified ? (history.passed ? 'Historical thresholds passed' : 'Historical thresholds failed') : 'WIN RATE NOT VERIFIED — insufficient trade sample'}</p>` + periods.map(([title, stats]) =>
+  const verdict = history.verified ? (history.passed ? 'Historical thresholds passed' : 'Historical thresholds failed') :
+    history.cost_bps_per_side == null ? 'Gross preview · costs not entered · win rate not verified' : 'Win rate not verified · insufficient trade sample';
+  const cost = history.cost_bps_per_side == null ? 'Excludes trading costs' : `${fmt(history.cost_bps_per_side)} bps per side`;
+  return `<p class="hint">${escapeHtml(history.test_start ?? '')} to ${escapeHtml(history.test_end ?? '')} · Holdout starts ${escapeHtml(history.holdout_start)} · ${escapeHtml(cost)} · ${escapeHtml(verdict)}</p>` + periods.map(([title, stats]) =>
     `<h3>${title}</h3><div class="grid">${[
       pair('Closed trades', stats.trades), pair('Wins', stats.winning_trades), pair('Losses', stats.losing_trades),
-      pair('Win rate', history.verified && stats.win_rate != null ? `${fmt(stats.win_rate)}%` : 'Not verified'),
+      pair('Observed win rate', stats.win_rate == null ? 'No closed trades' : `${fmt(stats.win_rate)}%`), pair('Open at period end', stats.open_trades ?? 0),
       pair('Average win (₹)', stats.average_win), pair('Average loss (₹)', stats.average_loss),
       pair('Expectancy (₹)', stats.expectancy), pair('Profit factor', stats.profit_factor),
-      pair('Max drawdown', `${fmt(stats.max_drawdown_pct)}%`), pair('Net return', `${fmt(stats.return_pct)}%`)
+      pair('Max drawdown', `${fmt(stats.max_drawdown_pct)}%`), pair(history.cost_bps_per_side == null ? 'Gross return' : 'Net return', `${fmt(stats.return_pct)}%`)
     ].join('')}</div>`).join('');
 }
 
@@ -949,25 +959,105 @@ async function backtest() {
   const button = document.getElementById('btbtn');
   const error = document.getElementById('bterr');
   const output = document.getElementById('btresult');
-  const filters = selectedFilters();
+  const filters = {...selectedFilters(), strategy:document.getElementById('backtest-strategy').value};
   const symbol = document.getElementById('bsymbol').value.trim().toUpperCase();
   const exchange = document.getElementById('bexchange').value;
 
   button.disabled = true;
+  button.textContent = 'Running backtest…';
   output.replaceChildren();
   error.textContent = '';
   try {
     const data = await api('/api/backtest', {...filters, symbol, exchange, lookback_days: +document.getElementById('lookback').value});
-    output.innerHTML = `<h3>${escapeHtml(data.strategy_name)}</h3>${showValidation(data.validation)}`;
+    output.innerHTML = `<h3>${escapeHtml(data.strategy_name)}</h3><p class="hint">${escapeHtml(data.source ?? candleProviderLabel())}</p>${showValidation(data.validation)}`;
     if (data.validation) document.dispatchEvent(new CustomEvent('swingtrade:backtest', {detail:{
       strategy:filters.strategy, name:data.strategy_name, symbol, exchange, validation:data.validation}}));
   } catch (failure) {
     error.textContent = failure.message;
   } finally {
     button.disabled = false;
+    button.textContent = 'Run backtest';
 
   }
 }
+const reversalStart = document.getElementById('reversal-start');
+const reversalStop = document.getElementById('reversal-stop');
+const reversalStatus = document.getElementById('reversal-status');
+const reversalResults = document.getElementById('reversal-results');
+let reversalRequest;
+const autoScanned = new Set();
+
+function maybeStartReversalScan() {
+  if (isPagesPreview || autoScanned.has(providerPicker.value) ||
+      document.getElementById('health').dataset.connected !== 'true') return;
+  autoScanned.add(providerPicker.value);
+  runReversalScan();
+}
+
+async function runReversalScan() {
+  if (isPagesPreview || reversalRequest) return;
+  const controller = new AbortController();
+  reversalRequest = controller;
+  const matches = [];
+  let checked = 0, unavailable = 0, offset = 0, total = 50;
+  reversalStart.disabled = true;
+  reversalStop.hidden = false;
+  reversalResults.replaceChildren();
+  reversalStatus.textContent = 'Checking completed daily candles…';
+  try {
+    do {
+      const batch = await api('/api/scan/reversals', {offset}, controller.signal);
+      if (controller.signal.aborted) return;
+      checked += batch.checked;
+      unavailable += batch.unavailable;
+      total = batch.total;
+      matches.push(...batch.matches);
+      offset = batch.next_offset;
+      const rows = matches.slice().sort((a,b) => b.signal_date.localeCompare(a.signal_date) || b.volume_multiple - a.volume_multiple)
+        .map(item => `<tr><th scope="row">${escapeHtml(item.symbol)}</th><td>${escapeHtml(item.signal_date)}</td>
+          <td>₹${fmt(item.close)} · ${escapeHtml(item.close_date)}</td><td>${fmt(item.rsi)}</td><td>${fmt(item.volume_multiple)}×</td>
+          <td><button type="button" class="reversal-backtest" data-symbol="${escapeHtml(item.symbol)}">Backtest</button></td></tr>`);
+      reversalResults.innerHTML = rows.length ? `<table><thead><tr><th>Stock</th><th>Signal date</th><th>Completed close</th><th>Signal RSI</th><th>Volume</th><th>Test</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
+      reversalStatus.textContent = `${batch.source} · ${checked}/${total} checked · ${matches.length} matches${unavailable ? ` · ${unavailable} unavailable` : ''}`;
+    } while (offset !== null);
+    if (!matches.length) reversalStatus.textContent += unavailable === total
+      ? '. No price history was available. Check your broker connection and try again.'
+      : '. No bullish reversals matched in the available candles.';
+  } catch (error) {
+    if (!controller.signal.aborted) reversalStatus.textContent = error.message;
+  } finally {
+    if (reversalRequest === controller) {
+      reversalRequest = undefined;
+      reversalStart.disabled = false;
+      reversalStop.hidden = true;
+    }
+  }
+}
+
+reversalStart.addEventListener('click', runReversalScan);
+reversalStop.addEventListener('click', () => {
+  reversalRequest?.abort();
+  reversalStatus.textContent += ' · Stopped';
+});
+document.addEventListener('swingtrade:provider-change', () => {
+  reversalRequest?.abort();
+  reversalRequest = undefined;
+  reversalStart.disabled = false;
+  reversalStop.hidden = true;
+  reversalResults.replaceChildren();
+  reversalStatus.textContent = '';
+  autoScanned.delete(providerPicker.value);
+  if (document.getElementById('tab-scanner').getAttribute('aria-selected') === 'true') maybeStartReversalScan();
+});
+reversalResults.addEventListener('click', event => {
+  const button = event.target.closest('.reversal-backtest');
+  if (!button) return;
+  document.getElementById('bsymbol').value = button.dataset.symbol;
+  document.getElementById('bexchange').value = 'NSE';
+  document.getElementById('backtest-strategy').value = 'bullish_reversal';
+  showTab(document.getElementById('tab-backtest'), true);
+});
+
 const watchlistForm = document.getElementById('watchlist-form');
 const watchlistInput = document.getElementById('watchlist-symbols');
 const watchlistStatus = document.getElementById('watchlist-status');

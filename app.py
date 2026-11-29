@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
+import csv
+from functools import lru_cache
 from contextvars import copy_context
 from zoneinfo import ZoneInfo
-from strategy import NAMES, prepare, reversal_checks, signal_mask, validation
+from strategy import NAMES, bullish_reversal, prepare, reversal_checks, signal_mask, validation
 import os, math, json, datetime, time, re
 from typing import Optional, List, Literal
 from contextvars import ContextVar
@@ -32,7 +34,7 @@ TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
 browser_token = ContextVar("browser_token", default="")
 angel_token = ContextVar("angel_token", default="")
 market_provider = ContextVar("market_provider", default="upstox")
-ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/evidence", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
+ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/reversals", "/api/scan/evidence", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
 ANGEL_COOKIE = "__Host-swingtrade-angel"
 
 
@@ -140,15 +142,15 @@ def angel_instrument(symbol, exchange, instrument):
     return token
 
 
-def candle_df(symbol,exchange,inst, *, timeout=25):
+def candle_df(symbol,exchange,inst, *, timeout=25, days=1900):
     if market_provider.get() == "angel":
         token = angel_instrument(symbol, exchange, inst)
         segment = "NSE" if inst["instrument_key"].startswith("NSE_INDEX|") else exchange
-        rows = angel_one.candles(angel_token.get(), segment, token, timeout)
+        rows = angel_one.candles(angel_token.get(), segment, token, timeout, days=days)
     else:
         from urllib.parse import quote
         end = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
-        start = end - datetime.timedelta(days=1900)
+        start = end - datetime.timedelta(days=days)
         key = quote(str(inst["instrument_key"]), safe="")
         url = f"https://api.upstox.com/v3/historical-candle/{key}/days/1/{end.isoformat()}/{start.isoformat()}"
         result = upstox_get(url, timeout=timeout)
@@ -420,7 +422,7 @@ def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15,technical
       "verdict":verdict,"trade_plan":plan}
 
 class ResearchFilters(BaseModel):
-    strategy: Literal["standard", "high", "trend_pullback", "trend_following", "support_pullback", "breakout", "combined"] | None = None
+    strategy: Literal["standard", "high", "trend_pullback", "trend_following", "support_pullback", "breakout", "combined", "bullish_reversal"] | None = None
     horizon: Literal["intraday", "swing", "medium", "long"] = "swing"
     min_trades: int = Field(default=30, ge=30, le=500)
     min_profit_factor: float = Field(default=1.1, ge=1.1, le=100)
@@ -1002,6 +1004,63 @@ def scan_watchlist(req: WatchlistScanRequest):
             "strategy_name": NAMES[req.strategy], "source": f"{provider_name()} historical daily candles"}
 
 
+class ReversalScanRequest(BaseModel):
+    offset: int = Field(default=0, ge=0, le=50)
+
+
+@lru_cache(maxsize=1)
+def nifty_constituents(day):
+    import requests
+    url = "https://archives.nseindia.com/content/indices/ind_nifty50list.csv"
+    try:
+        response = requests.get(url, timeout=8)
+        response.raise_for_status()
+        rows = list(csv.DictReader(response.text.splitlines()))
+        listings = [(row.get("Symbol", "").strip(), row.get("Company Name", "").strip(), row.get("ISIN Code", "").strip()) for row in rows]
+        if len(listings) != 50 or len({symbol for symbol, _, _ in listings}) != 50 or any(not symbol or not isin for symbol, _, isin in listings):
+            raise ValueError("Unexpected constituent list")
+    except (requests.RequestException, ValueError, TypeError):
+        raise HTTPException(502, "The official Nifty 50 constituent list is unavailable. Try again shortly.") from None
+    return tuple(sorted(listings))
+
+
+@app.post("/api/scan/reversals")
+def scan_reversals(req: ReversalScanRequest):
+    today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    listings = nifty_constituents(today)
+    batch = listings[req.offset:req.offset + 5]
+    source = provider_name()
+
+    def screen(symbol, name, isin):
+        try:
+            candles = candle_df(symbol, "NSE", {"instrument_key": f"NSE_EQ|{isin}"}, timeout=8, days=130)
+            frame = prepare(candles[candles.date.dt.date < today])
+            if len(frame) < 51:
+                return {"unavailable": True}
+        except (RuntimeError, OSError, ValueError) as error:
+            return {"expired": True} if "expired" in str(error) else {"unavailable": True}
+        signals = bullish_reversal(frame).tail(3)
+        latest = frame.iloc[-1]
+        if not signals.any() or not (latest.close > latest.ema20 and latest.close > latest.sma50 and latest.macd > latest.signal):
+            return {}
+        signal = frame.loc[signals[signals].index[-1]]
+        return {"match": {"symbol": symbol, "company": name, "exchange": "NSE",
+                          "signal_date": str(signal.date)[:10], "close_date": str(latest.date)[:10],
+                          "close": float(latest.close), "rsi": float(signal.rsi),
+                          "volume_multiple": float(signal.volume / signal.volume_average)}}
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        jobs = [pool.submit(copy_context().run, screen, *listing) for listing in batch]
+        results = [job.result() for job in jobs]
+    if any(result.get("expired") for result in results):
+        raise HTTPException(401, f"Reconnect {source} to continue the reversal scan.")
+    stop = req.offset + len(batch)
+    return {"matches": [result["match"] for result in results if "match" in result],
+            "checked": len(batch), "unavailable": sum(bool(result.get("unavailable")) for result in results),
+            "total": len(listings), "next_offset": stop if stop < len(listings) else None,
+            "source": source}
+
+
 @app.post("/api/scan")
 def scan(req:ScanRequest):
     ex = req.exchange.upper()
@@ -1128,9 +1187,8 @@ def backtest(req:BacktestRequest):
             candles = candle_df(s, ex, inst)
             today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
             cutoff = pd.Timestamp(today) - pd.Timedelta(days=max(365, min(req.lookback_days, 1900)))
-            frame = candles[(candles.date.dt.date < today) & (candles.date >= cutoff)]
-            prepared = prepare(frame)
-            history = validation(prepared, signal_mask(prepared, req.strategy), req)
+            prepared = prepare(candles[candles.date.dt.date < today])
+            history = validation(prepared, signal_mask(prepared, req.strategy), req, requested_start=cutoff)
         except Exception as error:
             raise HTTPException(502, str(error)) from error
         return {"strategy_name": NAMES[req.strategy], "validation": history, "source": provider_name()}

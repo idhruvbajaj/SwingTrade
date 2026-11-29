@@ -5,10 +5,10 @@ import numpy as np
 import pandas as pd
 
 
-STRATEGIES = ("trend_pullback", "trend_following", "support_pullback", "breakout", "combined")
+STRATEGIES = ("trend_pullback", "trend_following", "support_pullback", "breakout", "combined", "bullish_reversal")
 NAMES = dict(zip(STRATEGIES, (
     "High Win-Rate Trend Pullback", "Trend Following", "Support-Based Pullback",
-    "Breakout Trading", "Combined Strategy",
+    "Breakout Trading", "Combined Strategy", "Bullish Reversal",
 )))
 
 
@@ -43,7 +43,17 @@ def prepare(candles):
     return frame
 
 
+def bullish_reversal(frame):
+    return ((frame.close.shift() <= frame.ema20.shift()) & (frame.close > frame.ema20)
+            & (frame.close > frame.open) & (frame.close > frame.close.shift())
+            & (frame.macd > frame.signal) & (frame.volume_average > 0)
+            & (frame.volume >= 1.2 * frame.volume_average)
+            & (frame.close > frame.sma50) & (frame.rsi > 50)).fillna(False)
+
+
 def signal_mask(frame, strategy):
+    if strategy == "bullish_reversal":
+        return bullish_reversal(frame)
     trend = (frame.ema20 > frame.ema50) & (frame.ema50 > frame.ema200)
     momentum = frame.macd > frame.signal
     volume = (frame.volume_average > 0) & (frame.volume >= 1.2 * frame.volume_average)
@@ -70,7 +80,7 @@ def metrics(pnls, equity, capital):
         "average_win": sum(wins) / len(wins) if wins else None,
         "average_loss": sum(losses) / len(losses) if losses else None,
         "expectancy": sum(pnls) / len(pnls) if pnls else None,
-        "profit_factor": sum(wins) / -sum(losses) if losses else None,
+        "profit_factor": sum(wins) / -sum(losses) if losses else ("∞" if wins else None),
         "max_drawdown_pct": drawdown, "return_pct": 100 * sum(pnls) / capital,
     }
 
@@ -100,7 +110,7 @@ def simulate(frame, signals, start, end, capital, max_loss, cost_bps):
                 exit_price = stop
             elif bar.high >= target:
                 exit_price = target
-            elif index - entered >= 15:
+            elif index - entered >= 14:
                 exit_price = bar.close
             if exit_price is not None:
                 pnl = quantity * (exit_price * (1 - cost) - entry * (1 + cost))
@@ -108,22 +118,30 @@ def simulate(frame, signals, start, end, capital, max_loss, cost_bps):
                 pnls.append(pnl)
                 position = None
         equity.append(cash if position is None else cash + position[4] * (bar.close * (1 - cost) - position[1] * (1 + cost)))
-    return metrics(pnls, equity, capital)
+    result = metrics(pnls, equity, capital)
+    result["open_trades"] = int(position is not None)
+    return result
 
 
-def validation(frame, signals, settings):
-    if len(frame) < 260 or settings.cost_bps is None:
+def validation(frame, signals, settings, *, requested_start=None):
+    # Keep earlier history for indicator warm-up, but never count it as test trades.
+    warmup = 50 if settings.strategy == "bullish_reversal" else 200
+    first_bar = max(warmup, int(frame.date.searchsorted(requested_start))) if requested_start is not None else warmup
+    if len(frame) - first_bar < 60:
         return None
-    cutoff = int(len(frame) * .7)
-    args = (settings.capital, settings.max_loss, settings.cost_bps)
-    first = simulate(frame, signals, 200, cutoff, *args)
+    cutoff = first_bar + int((len(frame) - first_bar) * .7)
+    args = (settings.capital, settings.max_loss, settings.cost_bps or 0)
+    first = simulate(frame, signals, first_bar, cutoff, *args)
     unseen = simulate(frame, signals, cutoff, len(frame), *args)
-    verified = unseen["trades"] >= 10 and unseen["trades"] + first["trades"] >= settings.min_trades
+    verified = (settings.cost_bps is not None and unseen["trades"] >= 10
+                and unseen["trades"] + first["trades"] >= settings.min_trades)
+    factor = unseen["profit_factor"]
+    factor_passes = factor == "∞" or (isinstance(factor, (float, int)) and factor >= settings.min_profit_factor)
     passes = bool(verified and unseen["win_rate"] >= settings.min_win_rate
-                  and unseen["profit_factor"] is not None and unseen["profit_factor"] >= settings.min_profit_factor
-                  and unseen["expectancy"] > 0 and unseen["max_drawdown_pct"] < settings.max_drawdown)
+                  and factor_passes and unseen["expectancy"] > 0 and unseen["max_drawdown_pct"] < settings.max_drawdown)
     return {"development": first, "out_of_sample": unseen, "verified": verified, "passed": passes,
-            "cost_bps_per_side": settings.cost_bps, "holdout_start": str(frame.iloc[cutoff].date)[:10]}
+            "cost_bps_per_side": settings.cost_bps, "test_start": str(frame.iloc[first_bar].date)[:10],
+            "test_end": str(frame.iloc[-1].date)[:10], "holdout_start": str(frame.iloc[cutoff].date)[:10]}
 
 
 def reversal_checks(frame):

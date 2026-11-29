@@ -12,7 +12,7 @@
   const rupees = value => value == null ? 'Unavailable' : `₹${fmt(value)}`;
   const uid = () => crypto.randomUUID();
   const strategyNames = {trend_pullback:'High Win-Rate Trend Pullback', trend_following:'Trend Following',
-    support_pullback:'Support-Based Pullback', breakout:'Breakout Trading', combined:'Combined Strategy'};
+    support_pullback:'Support-Based Pullback', breakout:'Breakout Trading', combined:'Combined Strategy', bullish_reversal:'Bullish Reversal'};
   const currentTime = value => {
     if (value == null || value === '') return null;
     const date = new Date(/^\d+$/.test(String(value)) ? Number(value) : value);
