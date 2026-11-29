@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f4f1e9"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png"><link rel="apple-touch-icon" href="static/icon-192.png">
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#153c30"><meta name="apple-mobile-web-app-title" content="SwingTrade AI"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png"><link rel="apple-touch-icon" href="static/icon-192.png">
 <title>SwingTrade AI — Upstox</title>
 <style>
 :root {
@@ -157,14 +157,58 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 .result-meta { color:var(--muted); margin-bottom:10px; }
 #fundnote, #chart-message { min-height:0; }
 @media (max-width: 480px) { .tab { font-size:.78rem; } }
+/* Compact app layout and safe-area navigation */
+.tab-icon, .mobile-settings { display: none; }
+.brand-mark { display: block; border-radius: 12px; object-fit: cover; }
+.install-app, .mobile-settings {
+  background: transparent; color: #f6f4eb; border-color: #769287;
+  font-size: .8rem; padding: 7px 10px;
+}
+.install-app:hover:not(:disabled), .mobile-settings:hover:not(:disabled) { background: #275847; }
+@media (max-width: 700px) {
+  .site-header { padding-top: env(safe-area-inset-top); }
+  .header-inner { padding-block: 10px; gap: 10px; }
+  .identity { gap: 8px; }
+  .connection { flex-wrap: wrap; gap: 8px; }
+  .mobile-settings { display: inline-flex; }
+  main.shell { padding-top: 14px; padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
+  .dashboard-intro { padding: 16px; margin-bottom: 12px; border-radius: 15px; }
+  .dashboard-intro h1 { font: 750 1.48rem/1.2 system-ui, sans-serif; margin-bottom: 0; }
+  .dashboard-intro p { display: none; }
+  #strategy-settings { margin-bottom: 12px; padding-block: 5px; }
+  #strategy-settings[open] { padding-bottom: 14px; }
+  .tabs {
+    position: fixed; z-index: 5; inset: auto 0 0; margin: 0; width: 100%;
+    background: var(--surface); border: 0; border-top: 1px solid var(--border); border-radius: 0;
+    padding: 5px max(8px, env(safe-area-inset-right)) calc(5px + env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    box-shadow: 0 -4px 20px #172b2514;
+  }
+  .tab { min-height: 54px; display: grid; gap: 0; justify-items: center; align-content: center; font-size: .75rem; }
+  .tab-icon { display: block; font-size: 1.3rem; line-height: 1.1; }
+  .tab.active { background: #e1e9d7; color: #153c30; border-color: #bdd1bd; }
+  .tab.active:hover:not(:disabled) { background: #d2e0ce; color: #153c30; }
+  html { scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 480px) {
+  .header-inner { row-gap: 4px; }
+  .connection { justify-content: flex-start; }
+  #health { margin-inline-end: auto; }
+  .connection .connect-link { padding-inline: 8px; }
+}
+@media (max-height: 430px) and (max-width: 700px) {
+  .tab { min-height: 44px; }
+  .tab-icon { display: none; }
+}
 </style></head><body>
 <header class="site-header">
   <div class="shell header-inner">
     <div class="identity">
-      <span class="brand-mark" aria-hidden="true">↗</span>
+      <img class="brand-mark" src="static/icon-192.png" width="40" height="40" alt="">
       <div><div class="brand">SwingTrade <span>AI</span></div><div class="small">NSE / BSE · Upstox</div></div>
     </div>
     <div class="connection">
+      <button type="button" class="mobile-settings" id="open-settings" aria-controls="strategy-settings">Settings</button>
+      <button type="button" class="install-app" id="install-app" hidden>Install app</button>
       <span class="small" id="health" role="status">Checking connection…</span>
       <a class="connect-link" id="primary-connect" href="/auth/upstox/login">Connect Upstox</a>
     </div>
@@ -176,7 +220,7 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
     <p>Analyse NSE and BSE listings, validate a strategy, and set your risk limits.</p>
   </div>
 <p id="pages-notice" class="panel hint hidden">For live quotes, scanning, and backtesting, connect Upstox in SwingTrade. <a class="live-link" href="https://swingtrade-upstox.vercel.app/">Open live dashboard</a></p>
-<details class="panel research-settings" open>
+<details id="strategy-settings" class="panel research-settings" open>
   <summary id="research-settings">Strategy and risk settings</summary>
   <div class="filter-grid">
     <div><label for="strategy">Strategy</label><select id="strategy"><option value="trend_pullback">High Win-Rate Trend Pullback</option><option value="trend_following">Trend Following</option><option value="support_pullback">Support-Based Pullback</option><option value="breakout">Breakout Trading</option><option value="combined">Combined Strategy</option></select></div>
@@ -193,10 +237,10 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
   <p class="hint filter-note" id="cost-note">100 bps = 1%. Include brokerage, taxes, fees and slippage. Backtest validation requires a cost assumption. Minimum reward-to-risk is 2:1. Long positions only.</p>
 </details>
 <div class="tabs" role="tablist" aria-label="Research tools">
-  <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this)">Analysis</button>
-  <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this)">Scanner</button>
-  <button class="tab" id="tab-backtest" role="tab" aria-controls="backtest" aria-selected="false" tabindex="-1" onclick="showTab(this)">Backtest</button>
-  <button class="tab" id="tab-research" role="tab" aria-controls="research" aria-selected="false" tabindex="-1" onclick="showTab(this)">Research</button>
+  <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">⌁</span><span>Analysis</span></button>
+  <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◎</span><span>Scanner</span></button>
+  <button class="tab" id="tab-backtest" role="tab" aria-controls="backtest" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◴</span><span>Backtest</span></button>
+  <button class="tab" id="tab-research" role="tab" aria-controls="research" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">▤</span><span>Research</span></button>
 </div>
 <section id="single" role="tabpanel" aria-labelledby="tab-single" class="panel"><h2>Trade assessment</h2><form data-action="single"><div class="formgrid">
 <div><label for="symbol">Stock symbol</label><input id="symbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required placeholder="e.g. SUZLON" value="SUZLON"></div>
@@ -279,7 +323,37 @@ let chart;
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 let hasAnalysis = false;
 
-function showTab(selected) {
+const mobileLayout = matchMedia('(max-width: 700px)');
+const settingsPanel = document.getElementById('strategy-settings');
+const settingsButton = document.getElementById('open-settings');
+if (mobileLayout.matches) settingsPanel.open = false;
+settingsButton.setAttribute('aria-expanded', String(settingsPanel.open));
+settingsPanel.addEventListener('toggle', () => settingsButton.setAttribute('aria-expanded', String(settingsPanel.open)));
+settingsButton.addEventListener('click', () => {
+  settingsPanel.open = !settingsPanel.open;
+  if (settingsPanel.open) settingsPanel.scrollIntoView({block: 'start'});
+});
+
+const installButton = document.getElementById('install-app');
+let installEvent;
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installEvent = event;
+  installButton.hidden = false;
+});
+window.addEventListener('appinstalled', () => {
+  installEvent = undefined;
+  installButton.hidden = true;
+});
+installButton.addEventListener('click', async () => {
+  const event = installEvent;
+  if (!event) return;
+  installEvent = undefined;
+  installButton.hidden = true;
+  try { await event.prompt(); } catch {}
+});
+
+function showTab(selected, scrollToTop = false) {
   for (const tab of tabs) {
     const active = tab === selected;
     tab.classList.toggle('active', active);
@@ -288,6 +362,10 @@ function showTab(selected) {
     document.getElementById(tab.getAttribute('aria-controls')).classList.toggle('hidden', !active);
   }
   document.getElementById('output').classList.toggle('hidden', !hasAnalysis || selected.id !== 'tab-single');
+  if (scrollToTop && mobileLayout.matches) {
+    settingsPanel.open = false;
+    window.scrollTo(0, 0);
+  }
   if (selected.id === 'tab-research' && !researchSymbol.value) {
     researchSymbol.value = document.getElementById('symbol').value.trim();
     const market = document.getElementById('market').value;
