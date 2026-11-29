@@ -1,44 +1,202 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0b1220"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png"><link rel="apple-touch-icon" href="static/icon-192.png">
-<title>SwingTrade AI — Upstox</title><script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a101b"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png"><link rel="apple-touch-icon" href="static/icon-192.png">
+<title>SwingTrade AI — Upstox</title>
 <style>
-:root{--bg:#0b1220;--p:#121d30;--p2:#1a2941;--line:#2a3a54;--txt:#edf3ff;--muted:#9aabc4;--green:#20c997;--red:#ff6978;--yellow:#f3c65e;--blue:#8ab4ff}
-*{box-sizing:border-box}body{margin:0;background:linear-gradient(140deg,#08111e,#101c30);color:var(--txt);font:15px system-ui,Arial}
-header{padding:20px max(16px,calc((100vw - 1200px)/2));border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center}.brand{font-size:23px;font-weight:850}.brand span{color:var(--green)}main{max-width:1200px;margin:22px auto;padding:0 15px}
-.panel{background:var(--p);border:1px solid var(--line);border-radius:15px;padding:17px;margin-bottom:15px}h2{font-size:17px;margin:0 0 14px}
-.tabs{display:flex;gap:8px;margin-bottom:14px;flex-wrap:wrap}.tab{width:auto;background:var(--p2);color:var(--txt);margin:0}.tab.active{background:var(--green);color:#04251c}
-.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.formgrid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
-label{font-size:12px;color:var(--muted);display:block;margin-bottom:5px}input,select{width:100%;padding:11px;border:1px solid var(--line);border-radius:9px;background:#0b1628;color:var(--txt)}
-button{width:100%;padding:12px;border:0;border-radius:9px;background:var(--green);color:#03251b;font-weight:800;margin-top:12px;cursor:pointer}
-.metric{padding:13px;border-radius:11px;background:var(--p2)}.metric small{color:var(--muted)}.metric strong{display:block;font-size:21px;margin-top:5px}
-.cols{display:grid;grid-template-columns:1.2fr 1fr;gap:15px}.rows{display:grid;grid-template-columns:1fr 1fr;gap:8px}.row{background:var(--p2);padding:10px;border-radius:8px;display:flex;justify-content:space-between;gap:10px}.live-link{color:var(--blue)}.muted,.hint{color:var(--muted)}.hint{font-size:12px;line-height:1.5}.hidden{display:none}.error{color:#ff8a96;margin-top:8px}.verdict{font-weight:900;border-radius:30px;padding:7px 12px;background:#27364c}.buy{color:var(--green)}.wait{color:var(--yellow)}.sell{color:var(--red)}
-table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;padding:10px 7px;border-bottom:1px solid var(--line)}th{color:var(--muted)}td b{white-space:nowrap}.scroll{overflow:auto}.small{font-size:11px;color:var(--muted)}.connect-link{display:inline-block;padding:9px 12px;border-radius:8px;background:var(--green);color:#03251b;font-weight:800;font-size:12px}
-@media(max-width:760px){header{padding:15px}.formgrid{grid-template-columns:1fr 1fr}.grid{grid-template-columns:1fr 1fr}.cols{grid-template-columns:1fr}.panel{padding:13px}main{margin:12px auto}}
+:root {
+  color-scheme: dark;
+  --bg: #0a101b;
+  --surface: #111b2b;
+  --raised: #182537;
+  --input: #0d1625;
+  --border: #2a3950;
+  --text: #f1f5fb;
+  --muted: #a7b5c9;
+  --accent: #69e5bc;
+  --accent-ink: #08291f;
+  --danger: #ff9aa9;
+  --warning: #ffd283;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+a { color: var(--accent); }
+button, input, select { font: inherit; }
+button, a { -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.site-header { background: #101a29; border-bottom: 1px solid var(--border); }
+.shell {
+  max-width: 1160px;
+  margin-inline: auto;
+  padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+}
+.header-inner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-block: 17px; }
+.identity, .connection { display: flex; align-items: center; gap: 12px; }
+.brand-mark {
+  width: 40px; height: 40px; display: grid; flex: none; place-items: center;
+  border: 1px solid #34584f; border-radius: 12px; background: #19352f;
+  color: var(--accent); font-size: 22px;
+}
+.brand { font-weight: 780; letter-spacing: -.025em; }
+.brand span { color: var(--accent); }
+.small { color: var(--muted); font-size: .75rem; }
+#health { display: inline-flex; gap: 7px; align-items: center; }
+#health::before { content: ''; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--warning); }
+#health[data-connected="true"]::before { background: var(--accent); }
+main { padding-block: clamp(24px, 5vw, 48px) max(24px, env(safe-area-inset-bottom)); }
+.dashboard-intro { margin-bottom: clamp(18px, 3vw, 27px); }
+h1, h2, h3, p { margin-top: 0; }
+h1 { font-size: clamp(1.85rem, 5vw, 3rem); letter-spacing: -.045em; line-height: 1.12; margin-bottom: 8px; }
+h2 { font-size: clamp(1.1rem, 3vw, 1.38rem); line-height: 1.25; letter-spacing: -.02em; margin-bottom: 12px; }
+h3 { font-size: 1rem; margin-bottom: 8px; }
+.dashboard-intro p, .muted, .hint { color: var(--muted); }
+.dashboard-intro p { margin-bottom: 0; }
+.hint { font-size: .84rem; line-height: 1.55; }
+.panel {
+  min-width: 0; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 18px; padding: clamp(15px, 3vw, 26px); margin-bottom: 16px; overflow-wrap: anywhere;
+}
+.panel > :last-child { margin-bottom: 0; }
+.tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  width: min(100%, 540px); margin-bottom: 16px; padding: 4px;
+  border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
+}
+button, .connect-link {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 16px;
+  border: 1px solid transparent; border-radius: 10px; background: var(--accent); color: var(--accent-ink);
+  font-weight: 740; line-height: 1.2; text-decoration: none; cursor: pointer;
+}
+button:hover:not(:disabled), .connect-link:hover { background: #8df0d0; }
+button:disabled { cursor: default; opacity: .55; }
+.tab { margin: 0; padding: 8px 4px; background: transparent; color: var(--muted); font-size: .875rem; }
+.tab:hover:not(:disabled) { background: var(--raised); color: var(--text); }
+.tab.active { background: var(--raised); border-color: var(--border); color: var(--accent); }
+.formgrid, .grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+label { display: block; color: var(--muted); font-size: .84rem; font-weight: 600; margin-bottom: 6px; }
+input, select {
+  display: block; min-width: 0; width: 100%; min-height: 46px; padding: 10px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--input); color: var(--text);
+  font-size: 16px; font-variant-numeric: tabular-nums;
+}
+.action-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
+.error { color: var(--danger); font-size: .875rem; }
+.error:empty, .hint:empty { display: none; }
+#scanmeta, #setupmsg { margin-top: 12px; }
+.metric, .row {
+  min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: 11px; background: var(--raised);
+}
+.metric small { color: var(--muted); }
+.metric strong { display: block; margin-top: 3px; font-size: clamp(1rem, 3vw, 1.35rem); }
+.cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 16px; }
+.rows { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .84rem; }
+.row b { text-align: right; font-variant-numeric: tabular-nums; }
+.quote-overview { display: flex; align-items: start; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+#price { font-size: clamp(1.7rem, 6vw, 2.4rem); font-weight: 780; font-variant-numeric: tabular-nums; }
+.verdict { display: inline-block; max-width: 100%; margin-block: 4px; padding: 5px 9px; border-radius: 8px; background: var(--raised); font-weight: 760; }
+.buy { color: var(--accent); }
+.wait { color: var(--warning); }
+.sell { color: var(--danger); }
+.chart-wrap { position: relative; height: clamp(190px, 36vw, 300px); }
+.scroll { max-width: 100%; overflow-x: auto; }
+.scroll:empty { display: none; }
+table { width: 100%; min-width: 500px; border-collapse: collapse; font-size: .86rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--border); }
+th { color: var(--muted); white-space: nowrap; }
+tbody tr:last-child td { border-bottom: 0; }
+#settings { margin-top: 20px; }
+#settings summary { cursor: pointer; font-weight: 740; min-height: 44px; padding-block: 10px; }
+#settings[open] summary { margin-bottom: 8px; }
+#settings .panel { margin-bottom: 0; }
+.hidden, [hidden] { display: none !important; }
+@media (max-width: 760px) {
+  .cols { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .formgrid, .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .action-row > button { width: 100%; }
+}
+@media (max-width: 480px) {
+  .header-inner { flex-wrap: wrap; gap: 10px; padding-block: 12px; }
+  .connection { width: 100%; justify-content: space-between; }
+  .connection .connect-link { font-size: .82rem; }
+  #btresult .grid .row { flex-direction: column; gap: 2px; }
+  #btresult .grid .row b { text-align: left; }
+}
+@media (max-width: 360px) {
+  .rows { grid-template-columns: minmax(0, 1fr); }
+}
 </style></head><body>
-<header><div><div class="brand">SwingTrade <span>AI</span></div><div class="small">Upstox API · NSE / BSE · Swing trading research</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="small" id="health">Checking API…</span><a class="connect-link" href="/auth/upstox/login" style="text-decoration:none">Connect Upstox</a></div></header>
-<main>
+<header class="site-header">
+  <div class="shell header-inner">
+    <div class="identity">
+      <span class="brand-mark" aria-hidden="true">↗</span>
+      <div><div class="brand">SwingTrade <span>AI</span></div><div class="small">NSE / BSE · Upstox</div></div>
+    </div>
+    <div class="connection">
+      <span class="small" id="health" role="status">Checking connection…</span>
+      <a class="connect-link" id="primary-connect" href="/auth/upstox/login">Connect Upstox</a>
+    </div>
+  </div>
+</header>
+<main class="shell">
+  <div class="dashboard-intro">
+    <h1>Swing trading dashboard</h1>
+    <p>Research stocks, scan momentum, and test a strategy on historical prices.</p>
+  </div>
 <p id="pages-notice" class="panel hint hidden">For live quotes, scanning, and backtesting, connect Upstox in SwingTrade. <a class="live-link" href="https://swingtrade-upstox.vercel.app/">Open live dashboard</a></p>
-<div class="tabs"><button class="tab active" onclick="showTab('single',this)">Stock analysis</button><button class="tab" onclick="showTab('scanner',this)">Daily Top 10 Scanner</button><button class="tab" onclick="showTab('backtest',this)">Strategy backtest</button></div>
-<section id="single" class="panel"><h2>Analyse individual stock</h2><div class="formgrid">
-<div><label>Stock symbol</label><input id="symbol" placeholder="e.g. SUZLON" value="SUZLON"></div>
-<div><label>Exchange</label><select id="exchange"><option>NSE</option><option>BSE</option></select></div>
-<div><label>Trading capital (₹)</label><input id="capital" type="number" value="100000"></div>
-<div><label>Max risk (%)</label><input id="risk" type="number" value="1" min=".1" max="2" step=".1"></div></div>
-<button onclick="analyse()">Analyse stock</button><div id="err" class="error"></div></section>
-<section id="scanner" class="panel hidden"><h2>Daily Top 10 Swing Trading Scanner</h2><p class="hint">Scans the symbols in the Upstox NSE/BSE equity instrument master. A scan may take time because requests are sent sequentially to respect broker API limits.</p>
-<div class="formgrid"><div><label>Exchange</label><select id="sex"><option>NSE</option><option>BSE</option></select></div><div><label>Capital (₹)</label><input id="scapital" type="number" value="100000"></div><div><label>Max risk (%)</label><input id="srisk" type="number" value="1" min=".1" max="2" step=".1"></div><div><label>Holding days</label><input id="sdays" type="number" value="15"></div></div>
-<button id="scanbtn" onclick="scan()">Run daily scanner</button><div id="scanerr" class="error"></div><div id="scanmeta" class="hint"></div><div id="scanresults" class="scroll"></div></section>
-<section id="backtest" class="panel hidden"><h2>Historical strategy backtest</h2><p class="hint">Tests a simple daily EMA 9/21 bullish crossover above SMA50. Entry is next session's open; stop is 2×ATR and target is 2R. This is a research test, not a forecast.</p><div class="formgrid"><div><label>Stock symbol</label><input id="bsymbol" value="SUZLON"></div><div><label>Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label>Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label>Initial capital (₹)</label><input id="bcapital" type="number" value="100000"></div></div><button id="btbtn" onclick="backtest()">Run backtest</button><div id="bterr" class="error"></div><div id="btresult"></div></section>
+<div class="tabs" role="tablist" aria-label="Research tools">
+  <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this)">Analysis</button>
+  <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this)">Scanner</button>
+  <button class="tab" id="tab-backtest" role="tab" aria-controls="backtest" aria-selected="false" tabindex="-1" onclick="showTab(this)">Backtest</button>
+</div>
+<section id="single" role="tabpanel" aria-labelledby="tab-single" class="panel"><h2>Stock analysis</h2><form data-action="single"><div class="formgrid">
+<div><label for="symbol">Stock symbol</label><input id="symbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required placeholder="e.g. SUZLON" value="SUZLON"></div>
+<div><label for="exchange">Exchange</label><select id="exchange"><option>NSE</option><option>BSE</option></select></div>
+<div><label for="capital">Trading capital (₹)</label><input id="capital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div>
+<div><label for="risk">Max risk (%)</label><input id="risk" type="number" inputmode="decimal" required value="1" min=".1" max="2" step=".1"></div></div>
+<div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
+<section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden"><h2>Top 10 momentum scanner</h2><p class="hint">Scans the symbols in the Upstox NSE/BSE equity instrument master. A scan may take time because requests are sent sequentially to respect broker API limits.</p>
+<form data-action="scanner"><div class="formgrid"><div><label for="sex">Exchange</label><select id="sex"><option>NSE</option><option>BSE</option></select></div><div><label for="scapital">Capital (₹)</label><input id="scapital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div><div><label for="srisk">Max risk (%)</label><input id="srisk" type="number" inputmode="decimal" required value="1" min=".1" max="2" step=".1"></div><div><label for="sdays">Holding days</label><input id="sdays" type="number" inputmode="numeric" min="1" required value="15"></div></div>
+<div class="action-row"><button id="scanbtn" type="submit">Run daily scanner</button><div id="scanerr" class="error" role="alert"></div></div></form><div id="scanmeta" class="hint" role="status"></div><div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div></section>
+<section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests a simple daily EMA 9/21 bullish crossover above SMA50. Entry is next session's open; stop is 2×ATR and target is 2R. This is a research test, not a forecast.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="bcapital">Initial capital (₹)</label><input id="bcapital" type="number" inputmode="decimal" min="1" step="any" required value="100000"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
 <div id="output" class="hidden">
-<section class="panel"><div class="cols"><div><div class="muted" id="name"></div><div style="font-size:30px;font-weight:900" id="price"></div><div id="change" class="muted"></div></div><div style="text-align:right"><div class="muted">Recommendation</div><span id="verdict" class="verdict"></span><div class="small" id="stamp"></div></div></div></section>
+<section class="panel"><div class="quote-overview"><div><div class="muted" id="name"></div><div id="price"></div><div id="change" class="muted"></div></div><div><div class="muted">Recommendation</div><span id="verdict" class="verdict"></span><div class="small" id="stamp"></div></div></div></section>
 <div class="grid"><div class="metric"><small>Technical score</small><strong id="ts"></strong></div><div class="metric"><small>Fundamental score</small><strong id="fs"></strong></div><div class="metric"><small>RSI (14)</small><strong id="rsi"></strong></div><div class="metric"><small>ADX</small><strong id="adx"></strong></div></div>
-<div class="cols" style="margin-top:15px"><section class="panel"><h2>Price chart</h2><canvas id="chart" height="120"></canvas></section><section class="panel"><h2>Trade plan</h2><div id="plan" class="rows"></div><p class="hint">Position sizing is based on risk budget divided by stop distance. Check liquidity, slippage, circuit limits and total portfolio exposure.</p></section></div>
+<div class="cols" style="margin-top:15px"><section class="panel"><h2>Price chart</h2><div class="chart-wrap"><canvas id="chart" hidden role="img" aria-label="Daily closing price chart"></canvas><p id="chart-message" class="hint" role="status">Loading chart…</p></div></section><section class="panel"><h2>Trade plan</h2><div id="plan" class="rows"></div><p class="hint">Position sizing is based on risk budget divided by stop distance. Check liquidity, slippage, circuit limits and total portfolio exposure.</p></section></div>
 <div class="cols"><section class="panel"><h2>Technical indicators</h2><div id="tech" class="rows"></div></section><section class="panel"><h2>Fundamentals</h2><div id="fund" class="rows"></div><p id="fundnote" class="hint"></p></section></div>
 <section class="panel"><h2>Technical rationale and news</h2><div id="reasons"></div><div id="news" class="hint"></div><p class="hint">Decision-support only. Not a recommendation from Upstox or a SEBI-registered investment adviser. No trades are placed.</p></section>
-</div></main>
-<section class="panel" id="settings"><h2>Upstox connection & instrument setup</h2><p class="hint">Connect securely using Upstox OAuth. Your Upstox password and OTP are entered only on Upstox's website, not in this app.</p><div class="formgrid"><div><label>Connection</label><a class="connect-link" href="/auth/upstox/login" style="text-decoration:none;display:inline-block">Connect / Reconnect Upstox</a></div><div><label>Instrument master</label><button onclick="refreshInstruments()">Refresh NSE/BSE instruments</button></div></div><div id="setupmsg" class="hint"></div><p class="hint">The instrument master is refreshed from Upstox's official daily JSON file. This scanner universe contains NSE/BSE cash equities only.</p></section>
+</div>
+<details id="settings"><summary>Upstox and instrument settings</summary><section class="panel"><p class="hint">Connect securely using Upstox OAuth. Your Upstox password and OTP are entered only on Upstox's website, not in this app.</p><div class="formgrid"><div><a class="connect-link" href="/auth/upstox/login">Reconnect Upstox</a></div><div><button id="refreshbtn" type="button" onclick="refreshInstruments()">Refresh instruments</button></div></div><div id="setupmsg" class="hint" role="status"></div><p class="hint">The instrument master is refreshed from Upstox's official daily JSON file. This scanner universe contains NSE/BSE cash equities only.</p></section></details>
+</main>
 <script>
 let chart;
-function showTab(id,b){['single','scanner','backtest'].forEach(k=>document.getElementById(k).classList.toggle('hidden',k!==id));document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active')}
+const tabs = [...document.querySelectorAll('[role="tab"]')];
+let hasAnalysis = false;
+
+function showTab(selected) {
+  for (const tab of tabs) {
+    const active = tab === selected;
+    tab.classList.toggle('active', active);
+    tab.setAttribute('aria-selected', String(active));
+    tab.tabIndex = active ? 0 : -1;
+    document.getElementById(tab.getAttribute('aria-controls')).classList.toggle('hidden', !active);
+  }
+  document.getElementById('output').classList.toggle('hidden', !hasAnalysis || selected.id !== 'tab-single');
+}
+
+document.querySelector('.tabs').addEventListener('keydown', event => {
+  const index = tabs.indexOf(event.target);
+  const next = {ArrowRight: (index + 1) % tabs.length, ArrowLeft: (index + tabs.length - 1) % tabs.length, Home: 0, End: tabs.length - 1}[event.key];
+  if (next === undefined || index < 0) return;
+  event.preventDefault();
+  showTab(tabs[next]);
+  tabs[next].focus();
+});
+
+const actions = {single: analyse, scanner: scan, backtest};
+for (const form of document.querySelectorAll('[data-action]')) {
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (!isPagesPreview && !form.querySelector('[type="submit"]').disabled) actions[form.dataset.action]();
+  });
+}
 const fmt=x=>x===null||x===undefined||x===''?'Unavailable':typeof x==='number'?x.toLocaleString('en-IN',{maximumFractionDigits:2}):x;
 const escapeHtml = value => String(value).replace(/[&<>"']/g, char =>
   ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[char]);
@@ -52,15 +210,97 @@ function newsSource(value) {
   return '';
 }
 const pair=(k,v)=>`<div class="row"><span class="muted">${k}</span><b>${escapeHtml(fmt(v))}</b></div>`;
-async function api(path,body){let r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});let j=await r.json();if(!r.ok)throw Error(j.detail||'Request failed');return j}
-async function analyse(){let e=document.getElementById('err');e.textContent='';try{let d=await api('/api/analyze',{symbol:document.getElementById('symbol').value,exchange:document.getElementById('exchange').value,capital:+document.getElementById('capital').value,risk_pct:+document.getElementById('risk').value});render(d)}catch(x){e.textContent=x.message}}
-function render(d){document.getElementById('output').classList.remove('hidden');document.getElementById('name').textContent=d.company+' · '+d.symbol+' · '+d.exchange;document.getElementById('price').textContent='₹'+fmt(d.price);document.getElementById('change').textContent=(d.change_pct>=0?'+':'')+fmt(d.change_pct)+'% vs last daily close';let v=document.getElementById('verdict');v.textContent=d.verdict;v.className='verdict '+(d.verdict.includes('BUY')?'buy':d.verdict==='AVOID'?'sell':'wait');document.getElementById('stamp').textContent='Upstox · '+(d.data_timestamp||'time unavailable');let t=d.technical,p=d.trade_plan;document.getElementById('ts').textContent=t.score+'/100';document.getElementById('fs').textContent=d.fundamental_score===null?'Unavailable':d.fundamental_score+'/100';document.getElementById('rsi').textContent=fmt(t.rsi);document.getElementById('adx').textContent=fmt(t.adx);
+async function api(path, body) {
+  const response = await fetch(path, {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data) {
+    throw new Error(typeof data?.detail === 'string' ? data.detail : `Request failed (HTTP ${response.status}). Try again.`);
+  }
+  return data;
+}
+async function analyse() {
+  const button = document.getElementById('analysebtn');
+  const error = document.getElementById('err');
+  button.disabled = true;
+  button.textContent = 'Analysing…';
+  error.textContent = '';
+  hasAnalysis = false;
+  document.getElementById('output').classList.add('hidden');
+  try {
+    const data = await api('/api/analyze', {
+      symbol: document.getElementById('symbol').value.trim(),
+      exchange: document.getElementById('exchange').value,
+      capital: Number(document.getElementById('capital').value),
+      risk_pct: Number(document.getElementById('risk').value)
+    });
+    render(data);
+  } catch (err) {
+    error.textContent = err.message;
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Analyse stock';
+  }
+}
+function render(d){hasAnalysis = true;document.getElementById('output').classList.toggle('hidden', document.getElementById('tab-single').getAttribute('aria-selected') !== 'true');document.getElementById('name').textContent=d.company+' · '+d.symbol+' · '+d.exchange;document.getElementById('price').textContent='₹'+fmt(d.price);document.getElementById('change').textContent=(d.change_pct>=0?'+':'')+fmt(d.change_pct)+'% vs last daily close';let v=document.getElementById('verdict');v.textContent=d.verdict;v.className='verdict '+(d.verdict.includes('BUY')?'buy':d.verdict==='AVOID'?'sell':'wait');document.getElementById('stamp').textContent='Upstox · '+(d.data_timestamp||'time unavailable');let t=d.technical,p=d.trade_plan;document.getElementById('ts').textContent=t.score+'/100';document.getElementById('fs').textContent=d.fundamental_score===null?'Unavailable':d.fundamental_score+'/100';document.getElementById('rsi').textContent=fmt(t.rsi);document.getElementById('adx').textContent=fmt(t.adx);
 document.getElementById('plan').innerHTML=[pair('Entry','₹'+fmt(p.entry)),pair('Stop loss','₹'+fmt(p.stop_loss)),pair('Target 1','₹'+fmt(p.target1)),pair('Target 2','₹'+fmt(p.target2)),pair('Risk budget','₹'+fmt(p.risk_budget)),pair('Suggested shares',p.suggested_quantity),pair('Risk/reward',p.risk_reward+':1')].join('');
 document.getElementById('tech').innerHTML=[pair('EMA 9',t.ema9),pair('EMA 21',t.ema21),pair('SMA 20',t.sma20),pair('SMA 50',t.sma50),pair('SMA 200',t.sma200),pair('MACD',t.macd),pair('Supertrend',t.supertrend),pair('Bollinger upper',t.bb_upper),pair('Bollinger lower',t.bb_lower),pair('Support',t.support),pair('Resistance',t.resistance)].join('');
 let f=d.fundamental;document.getElementById('fund').innerHTML=[pair('Sector',f.sector),pair('P/E',f.pe),pair('P/B',f.pb),pair('ROE',f.roe),pair('Debt/equity',f.debt_equity),pair('Revenue',f.revenue),pair('Net income',f.net_income),pair('EPS',f.eps)].join('');document.getElementById('fundnote').textContent=f.available?'Provider-reported fields; verify periods and units.':'No fundamentals returned. Add an eligible FMP key/plan. The app will not invent a score.';
 document.getElementById('reasons').innerHTML=(t.reasons||[]).map(x=>'• '+escapeHtml(x)).join('<br>');let n=f.news||[];document.getElementById('news').innerHTML=n.length?'<h3>News</h3>'+n.map(x=>`<p>${escapeHtml(x.title||'News')} · ${escapeHtml(x.publishedDate||'')} ${newsSource(x.url)}</p>`).join(''):'No news feed data returned.';
-if(chart)chart.destroy();chart=new Chart(document.getElementById('chart'),{type:'line',data:{labels:t.chart.map(x=>x.date),datasets:[{label:'Daily close',data:t.chart.map(x=>x.close),borderColor:'#20c997',pointRadius:0,tension:.2}]},options:{plugins:{legend:{labels:{color:'#edf3ff'}}},scales:{x:{ticks:{color:'#9aabc4',maxTicksLimit:6},grid:{color:'#2a3a54'}},y:{ticks:{color:'#9aabc4'},grid:{color:'#2a3a54'}}}}})}
-async function backtest(){let btn=document.getElementById('btbtn'),err=document.getElementById('bterr'),out=document.getElementById('btresult');btn.disabled=true;btn.textContent='Testing historical candles…';err.textContent='';out.innerHTML='';try{let d=await api('/api/backtest',{symbol:document.getElementById('bsymbol').value,exchange:document.getElementById('bexchange').value,lookback_days:+document.getElementById('lookback').value,initial_capital:+document.getElementById('bcapital').value});let metrics=[pair('Period',d.period_start+' to '+d.period_end),pair('Ending capital','₹'+fmt(d.ending_capital)),pair('Net P&L','₹'+fmt(d.net_pnl)),pair('Return',fmt(d.return_pct)+'%'),pair('Closed trades',d.trades),pair('Win rate',fmt(d.win_rate)+'%'),pair('Profit factor',fmt(d.profit_factor)),pair('Max drawdown',fmt(d.max_drawdown_pct)+'%')].join('');let rows=d.trade_log.map(t=>`<tr><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${t.qty}</td><td>₹${fmt(t.entry)}</td><td>₹${fmt(t.exit)}</td><td>${t.exit_reason}</td><td>${t.pnl>=0?'+':''}₹${fmt(t.pnl)}</td></tr>`).join('');out.innerHTML=`<div class="grid" style="margin-top:14px">${metrics}</div><p class="hint">${d.method}</p><h3>Recent closed trades</h3><div class="scroll"><table><thead><tr><th>Entry</th><th>Exit</th><th>Qty</th><th>Entry price</th><th>Exit price</th><th>Reason</th><th>P&L</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No trades generated in this period.</td></tr>'}</tbody></table></div><p class="hint">Backtest excludes brokerage, STT, GST, stamp duty, slippage, dividends and corporate-action adjustments. Daily candles cannot reveal the intraday order in which stop/target were hit; the simulator assumes stop first when both occur.</p>`}catch(e){err.textContent=e.message}finally{btn.disabled=false;btn.textContent='Run backtest'}}
+renderPriceChart(t.chart);
+}
+
+let chartLibrary;
+let chartRenderId = 0;
+
+async function renderPriceChart(points) {
+  const renderId = ++chartRenderId;
+  const message = document.getElementById('chart-message');
+  const canvas = document.getElementById('chart');
+  chart?.destroy();
+  chart = undefined;
+  canvas.hidden = true;
+  message.textContent = points?.length ? 'Loading chart…' : 'No closing prices available.';
+  if (!points?.length) return;
+
+  try {
+    chartLibrary ??= new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js';
+      script.onload = () => window.Chart ? resolve(window.Chart) : reject(new Error('Chart library unavailable'));
+      script.onerror = reject;
+      document.head.append(script);
+    }).catch(error => { chartLibrary = undefined; throw error; });
+
+    const Chart = await chartLibrary;
+    if (renderId !== chartRenderId) return;
+    canvas.hidden = false;
+    chart = new Chart(canvas, {
+      type: 'line',
+      data: {
+        labels: points.map(point => point.date),
+        datasets: [{label: 'Daily close', data: points.map(point => point.close), borderColor: '#69e5bc',
+          backgroundColor: '#69e5bc18', fill: true, pointRadius: 0, tension: .2}]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        interaction: {mode: 'index', intersect: false},
+        plugins: {legend: {display: false}},
+        scales: {
+          x: {ticks: {color: '#a7b5c9', maxRotation: 0, maxTicksLimit: 4}, grid: {display: false}},
+          y: {ticks: {color: '#a7b5c9', maxTicksLimit: 5}, grid: {color: '#2a3950'}}
+        }
+      }
+    });
+    message.textContent = '';
+  } catch {
+    if (renderId !== chartRenderId) return;
+    canvas.hidden = true;
+    message.textContent = 'Chart unavailable. Quote and indicators are shown above and below.';
+  }
+}
+async function backtest(){let btn=document.getElementById('btbtn'),err=document.getElementById('bterr'),out=document.getElementById('btresult');btn.disabled=true;btn.textContent='Testing historical candles…';err.textContent='';out.innerHTML='';try{let d=await api('/api/backtest',{symbol:document.getElementById('bsymbol').value,exchange:document.getElementById('bexchange').value,lookback_days:+document.getElementById('lookback').value,initial_capital:+document.getElementById('bcapital').value});let metrics=[pair('Period',d.period_start+' to '+d.period_end),pair('Ending capital','₹'+fmt(d.ending_capital)),pair('Net P&L','₹'+fmt(d.net_pnl)),pair('Return',fmt(d.return_pct)+'%'),pair('Closed trades',d.trades),pair('Win rate',fmt(d.win_rate)+'%'),pair('Profit factor',fmt(d.profit_factor)),pair('Max drawdown',fmt(d.max_drawdown_pct)+'%')].join('');let rows=d.trade_log.map(t=>`<tr><td>${t.entry_date}</td><td>${t.exit_date}</td><td>${t.qty}</td><td>₹${fmt(t.entry)}</td><td>₹${fmt(t.exit)}</td><td>${t.exit_reason}</td><td>${t.pnl>=0?'+':''}₹${fmt(t.pnl)}</td></tr>`).join('');out.innerHTML=`<div class="grid" style="margin-top:14px">${metrics}</div><p class="hint">${d.method}</p><h3>Recent closed trades</h3><div class="scroll" role="region" aria-label="Closed trades" tabindex="0"><table><thead><tr><th>Entry</th><th>Exit</th><th>Qty</th><th>Entry price</th><th>Exit price</th><th>Reason</th><th>P&L</th></tr></thead><tbody>${rows||'<tr><td colspan="7">No trades generated in this period.</td></tr>'}</tbody></table></div><p class="hint">Backtest excludes brokerage, STT, GST, stamp duty, slippage, dividends and corporate-action adjustments. Daily candles cannot reveal the intraday order in which stop/target were hit; the simulator assumes stop first when both occur.</p>`}catch(e){err.textContent=e.message}finally{btn.disabled=false;btn.textContent='Run backtest'}}
 async function scanUniverse(body) {
   const aggregate = {universe_checked: 0, successful: 0, failed: 0, top10: []};
   let offset = 0;
@@ -77,8 +317,21 @@ async function scanUniverse(body) {
   } while (offset != null);
   return aggregate;
 }
-async function scan(){let btn=document.getElementById('scanbtn'),e=document.getElementById('scanerr');btn.disabled=true;btn.textContent='Scanning universe…';e.textContent='';document.getElementById('scanresults').innerHTML='';try{let d=await scanUniverse({exchange:document.getElementById('sex').value,capital:+document.getElementById('scapital').value,risk_pct:+document.getElementById('srisk').value,holding_days:+document.getElementById('sdays').value,limit:10});document.getElementById('scanmeta').textContent=`Generated ${d.generated_at}. Checked ${d.universe_checked}; successful ${d.successful}; failed ${d.failed}.`;document.getElementById('scanresults').innerHTML='<table><thead><tr><th>Rank</th><th>Stock</th><th>LTP</th><th>Scan score</th><th>Tech</th><th>RSI</th><th>Signal</th></tr></thead><tbody>'+d.top10.map((x,i)=>`<tr><td>${i+1}</td><td><b>${escapeHtml(x.symbol)}</b></td><td>₹${fmt(x.price)}</td><td>${x.scanner_score}</td><td>${x.technical.score}</td><td>${fmt(x.technical.rsi)}</td><td>${x.scanner_status}</td></tr>`).join('')+'</tbody></table><p class="hint">${d.method}<br>${d.note}</p>'; }catch(x){e.textContent=x.message}finally{btn.disabled=false;btn.textContent='Run daily scanner'}}
-async function refreshInstruments(){let m=document.getElementById('setupmsg');m.textContent='Downloading latest Upstox instrument master…';try{let r=await fetch('/api/instruments/refresh',{method:'POST'});let d=await r.json();if(!r.ok)throw Error(d.detail||'Refresh failed');m.textContent=`Imported ${d.count.toLocaleString()} NSE/BSE equity instruments.`}catch(e){m.textContent=e.message}}
+async function scan(){let btn=document.getElementById('scanbtn'),e=document.getElementById('scanerr');btn.disabled=true;btn.textContent='Scanning universe…';e.textContent='';document.getElementById('scanresults').innerHTML='';document.getElementById('scanmeta').textContent='';try{let d=await scanUniverse({exchange:document.getElementById('sex').value,capital:+document.getElementById('scapital').value,risk_pct:+document.getElementById('srisk').value,holding_days:+document.getElementById('sdays').value,limit:10});document.getElementById('scanmeta').textContent=`Generated ${d.generated_at}. Checked ${d.universe_checked}; successful ${d.successful}; failed ${d.failed}.`;document.getElementById('scanresults').innerHTML='<table><thead><tr><th>Rank</th><th>Stock</th><th>LTP</th><th>Scan score</th><th>Tech</th><th>RSI</th><th>Signal</th></tr></thead><tbody>'+d.top10.map((x,i)=>`<tr><td>${i+1}</td><td><b>${escapeHtml(x.symbol)}</b></td><td>₹${fmt(x.price)}</td><td>${x.scanner_score}</td><td>${x.technical.score}</td><td>${fmt(x.technical.rsi)}</td><td>${x.scanner_status}</td></tr>`).join('')+`</tbody></table><p class="hint">${escapeHtml(d.method)}<br>${escapeHtml(d.note)}</p>`; }catch(x){e.textContent=x.message}finally{btn.disabled=false;btn.textContent='Run daily scanner'}}
+async function refreshInstruments() {
+  const button = document.getElementById('refreshbtn');
+  const status = document.getElementById('setupmsg');
+  button.disabled = true;
+  status.textContent = 'Downloading the Upstox instrument list…';
+  try {
+    const data = await api('/api/instruments/refresh');
+    status.textContent = `Imported ${data.count.toLocaleString()} NSE/BSE equity instruments.`;
+  } catch (error) {
+    status.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
 const isPagesPreview = /^\/SwingTrade(?:\/|$)/i.test(window.location.pathname);
 if (isPagesPreview) {
   document.getElementById('health').textContent = 'Dashboard preview';
@@ -86,15 +339,21 @@ if (isPagesPreview) {
   document.querySelectorAll('.connect-link').forEach(link => link.style.display = 'none');
   document.querySelectorAll('section button').forEach(button => {
     button.disabled = true;
-    button.style.opacity = '.55';
-    button.style.cursor = 'default';
   });
 } else {
   const manifest = document.createElement('link');
   manifest.rel = 'manifest';
   manifest.href = '/manifest.webmanifest';
   document.head.append(manifest);
-  fetch('/api/health').then(r=>r.json()).then(x=>document.getElementById('health').textContent=x.connected?'Upstox connected':(x.credentials_configured?'Connect Upstox':'Upstox app credentials required')).catch(()=>document.getElementById('health').textContent='Backend offline');
+  const health = document.getElementById('health');
+  fetch('/api/health').then(response => {
+    if (!response.ok) throw new Error('Connection check failed');
+    return response.json();
+  }).then(status => {
+    health.dataset.connected = String(status.connected);
+    if (status.connected) document.getElementById('primary-connect').textContent = 'Reconnect';
+    health.textContent = status.connected ? 'Upstox connected' : status.credentials_configured ? 'Upstox disconnected' : 'Upstox setup required';
+  }).catch(() => { health.textContent = 'Backend offline'; });
   if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
 }
 </script></body></html>
