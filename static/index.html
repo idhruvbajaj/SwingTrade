@@ -55,7 +55,7 @@ h3 { font-size: 1rem; margin-bottom: 8px; }
 }
 .panel > :last-child { margin-bottom: 0; }
 .tabs {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px;
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px;
   width: min(100%, 540px); margin-bottom: 16px; padding: 4px;
   border: 1px solid var(--border); border-radius: 14px; background: var(--surface);
 }
@@ -199,6 +199,13 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
   .tab { min-height: 44px; }
   .tab-icon { display: none; }
 }
+.portfolio-list { padding-inline-start: 0; list-style: none; margin-bottom: 12px; }
+.portfolio-list li { border-bottom: 1px solid var(--border); padding: 10px 0; }
+.portfolio-list .action-row { margin-top: 6px; }
+.portfolio-list button { width: auto; }
+.portfolio-box { margin-top: 16px; }
+.portfolio-box summary { cursor: pointer; padding-block: 10px; min-height: 44px; font-weight: 740; }
+.portfolio-box summary:focus-visible { outline-offset: 2px; }
 </style></head><body>
 <header class="site-header">
   <div class="shell header-inner">
@@ -241,6 +248,7 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
   <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◎</span><span>Scanner</span></button>
   <button class="tab" id="tab-backtest" role="tab" aria-controls="backtest" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◴</span><span>Backtest</span></button>
   <button class="tab" id="tab-research" role="tab" aria-controls="research" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">▤</span><span>Research</span></button>
+  <button class="tab" id="tab-portfolio" role="tab" aria-controls="portfolio" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">▥</span><span>Portfolio</span></button>
 </div>
 <section id="single" role="tabpanel" aria-labelledby="tab-single" class="panel"><h2>Trade assessment</h2><form data-action="single"><div class="formgrid">
 <div><label for="symbol">Stock symbol</label><input id="symbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required placeholder="e.g. SUZLON" value="SUZLON"></div>
@@ -262,6 +270,15 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
   </form>
   <p id="watchlist-status" class="hint" role="status"></p>
   <div id="watchlist-results" class="scroll" role="region" aria-label="Watchlist signals" tabindex="0"></div>
+  <details class="portfolio-box"><summary>Check scanner evidence</summary>
+    <p class="hint">Compare 20 completed sessions with the Nifty 50, check a selected sector index, and review reported corporate actions. This does not cover all news or filings.</p>
+    <form id="evidence-form"><div class="formgrid">
+      <div><label for="evidence-symbol">Evidence symbol</label><input id="evidence-symbol" maxlength="24" required></div>
+      <div><label for="evidence-exchange">Evidence exchange</label><select id="evidence-exchange"><option>NSE</option><option>BSE</option></select></div>
+      <div><label for="evidence-sector">Sector index (optional)</label><input id="evidence-sector" maxlength="55" placeholder="e.g. Nifty Bank"></div>
+    </div><div class="action-row"><button type="submit">Check evidence</button></div></form>
+    <p class="hint" id="evidence-status" role="status"></p><div id="evidence-results"></div>
+  </details>
   <details class="research-settings">
     <summary>Full Top 10 scanner</summary>
     <form data-action="scanner"><div class="action-row"><button id="scanbtn" type="submit">Check full scan</button><div id="scanerr" class="error" role="alert"></div></div></form>
@@ -294,8 +311,54 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
     </div>
   </div>
 </section>
+<section id="portfolio" role="tabpanel" aria-labelledby="tab-portfolio" class="panel hidden">
+  <h2>Portfolio</h2><p class="hint">Watchlists, holdings, and journal entries are saved in this browser.</p>
+  <details class="portfolio-box" open><summary>Saved watchlists</summary>
+    <form id="save-list-form"><div class="formgrid">
+      <div><label for="list-name">Watchlist name</label><input id="list-name" maxlength="48" required></div>
+      <div><label for="list-symbols">Symbols, up to 10</label><input id="list-symbols" maxlength="250" required></div>
+    </div><div class="action-row"><button type="submit">Save watchlist</button></div></form><ul id="saved-lists" class="portfolio-list"></ul>
+  </details>
+  <details class="portfolio-box"><summary>Holdings dashboard</summary>
+    <form id="holding-form"><div class="formgrid">
+      <div><label for="portfolio-symbol">Stock symbol</label><input id="portfolio-symbol" required maxlength="24"></div>
+      <div><label for="portfolio-exchange">Exchange</label><select id="portfolio-exchange"><option>NSE</option><option>BSE</option></select></div>
+      <div><label for="portfolio-qty">Shares</label><input id="portfolio-qty" required min="1" type="number" inputmode="numeric"></div>
+      <div><label for="portfolio-cost">Average cost (₹)</label><input id="portfolio-cost" required min=".01" step="any" type="number" inputmode="decimal"></div>
+      <div><label for="portfolio-stop">Planned stop (₹)</label><input id="portfolio-stop" min=".01" step="any" type="number" inputmode="decimal"></div>
+    </div><div class="action-row"><button type="submit">Save holding</button><button id="refresh-portfolio" type="button">Refresh prices</button></div></form>
+    <p class="hint" id="portfolio-status" role="status"></p><div id="holding-totals"></div><ul id="holdings-list" class="portfolio-list"></ul>
+  </details>
+  <details class="portfolio-box"><summary>Price and event alerts</summary>
+    <p class="hint">Alerts are checked once a minute while the app is visible and connected. Corporate-action reminders cover the next 7 days.</p>
+    <form id="alert-form"><div class="formgrid">
+      <div><label for="alert-symbol">Alert symbol</label><input id="alert-symbol" required maxlength="24"></div>
+      <div><label for="alert-exchange">Alert exchange</label><select id="alert-exchange"><option>NSE</option><option>BSE</option></select></div>
+      <div><label for="alert-type">Alert condition</label><select id="alert-type"><option value="above">Crosses above</option><option value="below">Crosses below</option><option value="event">Upcoming corporate action</option></select></div>
+      <div><label for="alert-price">Price level (₹)</label><input id="alert-price" required min=".01" step="any" type="number" inputmode="decimal"></div>
+    </div><div class="action-row"><button type="submit">Add alert</button><button id="check-alerts" type="button">Check alerts now</button><button id="enable-alert-notifications" type="button" hidden>Enable device notifications</button></div></form>
+    <p class="hint" id="alert-status" role="status"></p><ul id="alert-rules" class="portfolio-list"></ul>
+    <h3>Alert inbox</h3><ul id="alert-inbox" class="portfolio-list" aria-live="polite"></ul>
+  </details>
+  <details class="portfolio-box"><summary>Trading journal</summary>
+    <form id="journal-form"><div class="formgrid">
+      <div><label for="journal-symbol">Journal symbol</label><input id="journal-symbol" maxlength="24" required></div>
+      <div><label for="journal-exchange">Journal exchange</label><select id="journal-exchange"><option>NSE</option><option>BSE</option></select></div>
+      <div><label for="journal-date">Date closed</label><input id="journal-date" type="date" required></div>
+      <div><label for="journal-strategy">Strategy</label><select id="journal-strategy"></select></div>
+      <div><label for="journal-qty">Journal shares</label><input id="journal-qty" required min="1" type="number" inputmode="numeric"></div>
+      <div><label for="journal-entry">Entry price (₹)</label><input id="journal-entry" required min=".01" step="any" type="number"></div>
+      <div><label for="journal-stop">Original stop (₹)</label><input id="journal-stop" required min=".01" step="any" type="number"></div>
+      <div><label for="journal-exit">Exit price (₹)</label><input id="journal-exit" required min=".01" step="any" type="number"></div>
+      <div><label for="journal-costs">Total costs (₹)</label><input id="journal-costs" required min="0" step="any" type="number" value="0"></div>
+    </div><label for="journal-reason">Entry reason</label><input id="journal-reason" maxlength="240" required>
+    <div class="action-row"><button type="submit">Log closed trade</button></div></form>
+    <div id="journal-summary" class="portfolio-box"></div><ul id="journal-list" class="portfolio-list"></ul>
+  </details>
+  <p class="hint" id="portfolio-message" role="status"></p>
+</section>
 <div id="output" class="hidden">
-<section class="panel"><div class="quote-overview"><div><div class="muted" id="name"></div><div id="price"></div><div id="change" class="muted"></div></div><div><div class="muted">Recommendation</div><span id="verdict" class="verdict"></span><div class="small" id="stamp"></div></div></div></section>
+<section class="panel"><div class="quote-overview"><div><div class="muted" id="name"></div><div id="price"></div><div id="change" class="muted"></div><div class="action-row"><button id="add-analysis-watchlist" type="button">Save to watchlist</button></div></div><div><div class="muted">Recommendation</div><span id="verdict" class="verdict"></span><div class="small" id="stamp"></div></div></div></section>
 <section id="strategy-result" class="panel hidden" aria-label="Strategy filter results"></section>
 <section id="decision-details" class="panel hidden"></section>
 <div class="grid"><div class="metric"><small>Technical score</small><strong id="ts"></strong></div><div class="metric"><small>Fundamental score</small><strong id="fs"></strong></div><div class="metric"><small>RSI (14)</small><strong id="rsi"></strong></div><div class="metric"><small>ADX</small><strong id="adx"></strong></div></div>
@@ -1216,6 +1279,7 @@ function renderTimeframe() {
 timeframe.addEventListener('change', renderTimeframe);
 
 function render(d) {
+  document.dispatchEvent(new CustomEvent('swingtrade:analysis', {detail:{symbol:d.symbol, exchange:d.exchange}}));
   const market = d.market_data;
   const technical = d.technical;
   const decision = d.decision;
@@ -1344,14 +1408,17 @@ async function backtest() {
   const error = document.getElementById('bterr');
   const output = document.getElementById('btresult');
   const filters = selectedFilters();
+  const symbol = document.getElementById('bsymbol').value.trim().toUpperCase();
+  const exchange = document.getElementById('bexchange').value;
   lockResearchFilters(1);
   button.disabled = true;
   output.replaceChildren();
   error.textContent = '';
   try {
-    const data = await api('/api/backtest', {...filters, symbol: document.getElementById('bsymbol').value,
-      exchange: document.getElementById('bexchange').value, lookback_days: +document.getElementById('lookback').value});
+    const data = await api('/api/backtest', {...filters, symbol, exchange, lookback_days: +document.getElementById('lookback').value});
     output.innerHTML = `<h3>${escapeHtml(data.strategy_name)}</h3>${showValidation(data.validation)}`;
+    if (data.validation) document.dispatchEvent(new CustomEvent('swingtrade:backtest', {detail:{
+      strategy:filters.strategy, name:data.strategy_name, symbol, exchange, validation:data.validation}}));
   } catch (failure) {
     error.textContent = failure.message;
   } finally {
@@ -1403,9 +1470,9 @@ watchlistForm.addEventListener('submit', async event => {
           : `${fmt(item.win_rate)}% · ${item.trades} holdout trades · ${item.passed ? 'Thresholds passed' : 'Thresholds failed'}`;
         return `<tr><th scope="row">${escapeHtml(item.symbol)}</th><td>${escapeHtml(item.exchange)}</td>
           <td>${item.close == null ? 'Not verified' : `₹${fmt(item.close)}`} · ${escapeHtml(item.date)}</td>
-          <td>${item.triggered ? 'Triggered' : 'No signal'}</td><td>${escapeHtml(history)}</td></tr>`;
+          <td>${item.triggered ? 'Triggered' : 'No signal'}</td><td>${escapeHtml(history)}</td><td><button type="button" class="scan-evidence" data-symbol="${escapeHtml(item.symbol)}" data-exchange="${escapeHtml(item.exchange)}">Evidence</button></td></tr>`;
       });
-      watchlistResults.innerHTML = `<table><thead><tr><th>Symbol</th><th>Market</th><th>Completed close</th><th>Price rule</th><th>Backtest</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+      watchlistResults.innerHTML = `<table><thead><tr><th>Symbol</th><th>Market</th><th>Completed close</th><th>Price rule</th><th>Backtest</th><th>Evidence</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
     }
   } catch (error) {
     watchlistStatus.textContent = error.message;
@@ -1496,7 +1563,7 @@ if (isPagesPreview) {
   document.getElementById('health').textContent = 'Dashboard preview';
   document.getElementById('pages-notice').classList.remove('hidden');
   document.querySelectorAll('.connect-link').forEach(link => link.style.display = 'none');
-  document.querySelectorAll('section:not(#research) button').forEach(button => {
+  document.querySelectorAll('section:not(#research):not(#portfolio) button').forEach(button => {
     button.disabled = true;
   });
 } else {
@@ -1515,4 +1582,4 @@ if (isPagesPreview) {
   }).catch(() => { health.textContent = 'Backend offline'; });
   if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
 }
-</script></body></html>
+</script><script defer src="static/portfolio.js"></script></body></html>

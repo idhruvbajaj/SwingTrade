@@ -390,6 +390,19 @@ class WatchlistScanRequest(ResearchFilters):
     symbols: list[str] = Field(min_length=1, max_length=10)
 
 
+class ListingRequest(BaseModel):
+    symbol: str = Field(min_length=1, max_length=24, pattern=r"^[A-Z0-9][A-Z0-9&._-]*$")
+    exchange: Literal["NSE", "BSE"]
+
+
+class PortfolioQuoteRequest(BaseModel):
+    listings: list[ListingRequest] = Field(min_length=1, max_length=50)
+
+
+class EvidenceRequest(ListingRequest):
+    sector_index: str | None = Field(default=None, max_length=55, pattern=r"^Nifty [A-Za-z0-9 &-]+$")
+
+
 class BacktestRequest(ResearchFilters):
     symbol:str
     exchange:str="NSE"
@@ -655,6 +668,107 @@ def analyze(req:AnalyzeRequest):
         ]
         selected["listing_errors"] = errors
     return selected
+
+
+@app.post("/api/portfolio/quotes")
+def portfolio_quotes(req: PortfolioQuoteRequest):
+    universe = available_instruments()
+    lookup = {}
+    for listing in req.listings:
+        instrument = universe.get(f"{listing.exchange}:{listing.symbol}")
+        if instrument:
+            lookup[instrument["instrument_key"]] = listing
+    if not lookup:
+        return {"quotes": []}
+    try:
+        payload = upstox_get("https://api.upstox.com/v3/market-quote/quotes",
+                             {"instrument_key": ",".join(lookup)}, timeout=10)
+    except (RuntimeError, OSError, ValueError) as error:
+        code = 401 if "Upstox access token expired" in str(error) else 502
+        raise HTTPException(code, "Upstox quotes unavailable. Check your connection and retry.") from error
+    quotes = []
+    for quote in (payload.get("data") or {}).values():
+        listing = lookup.get(quote.get("instrument_token"))
+        price = financial_number(quote.get("last_price"))
+        if listing and price is not None and price > 0:
+            quotes.append({**listing.model_dump(), "price": price, "time": quote.get("timestamp"),
+                           "trade_time": quote.get("last_trade_time"), "source": "Upstox Full Market Quotes V3"})
+    return {"quotes": quotes}
+
+
+@app.post("/api/portfolio/events")
+def company_events(listing: ListingRequest):
+    instrument = resolve_instrument(listing.symbol, listing.exchange)
+    if not instrument:
+        raise HTTPException(404, "Listing not found in Upstox.")
+    isin = instrument.get("isin") or instrument["instrument_key"].partition("|")[2]
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
+        raise HTTPException(422, "Company events are unavailable for this instrument.")
+    try:
+        payload = upstox_get(f"https://api.upstox.com/v2/fundamentals/{isin}/corporate-actions", timeout=8)
+        records = payload.get("data")
+        if not isinstance(records, list):
+            raise ValueError("Missing event data")
+    except (RuntimeError, ValueError, OSError) as error:
+        raise HTTPException(502, "Upstox corporate-action data unavailable.") from error
+    today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    events = []
+    for item in records:
+        name = item.get("name")
+        try:
+            date = datetime.datetime.strptime(item.get("expiry_date", ""), "%d %b %Y").date()
+        except (ValueError, TypeError):
+            continue
+        if isinstance(name, str) and today - datetime.timedelta(days=90) <= date <= today + datetime.timedelta(days=90):
+            events.append({"name": name, "date": date.isoformat(), "upcoming": date >= today})
+    return {"events": sorted(events, key=lambda item: (item["date"], item["name"])),
+            "source": "Upstox Corporate Actions", "checked_at": datetime.datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()}
+
+
+@app.post("/api/scan/evidence")
+def scanner_evidence(req: EvidenceRequest):
+    instrument = resolve_instrument(req.symbol, req.exchange)
+    if not instrument:
+        raise HTTPException(404, "Listing not found in Upstox.")
+    today = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+    def closes(key):
+        candles = candle_df(req.symbol, req.exchange, {"instrument_key": key}, timeout=8)
+        completed = candles[candles.date.dt.date < today]
+        return completed.set_index("date").close
+
+    jobs = {"stock": lambda: closes(instrument["instrument_key"]), "nifty": lambda: closes("NSE_INDEX|Nifty 50"),
+            "events": lambda: company_events(req)}
+    if req.sector_index:
+        jobs["sector"] = lambda: closes(f"NSE_INDEX|{req.sector_index}")
+
+    def fetch(call):
+        try:
+            return call()
+        except (HTTPException, RuntimeError, OSError, ValueError):
+            return None
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        futures = {key: pool.submit(copy_context().run, fetch, call) for key, call in jobs.items()}
+        data = {key: future.result() for key, future in futures.items()}
+    relative = None
+    if data["stock"] is not None and data["nifty"] is not None:
+        aligned = pd.concat([data["stock"], data["nifty"]], axis=1, join="inner").dropna().tail(21)
+        if len(aligned) == 21 and (aligned.iloc[0] > 0).all():
+            stock, index = ((aligned.iloc[-1] / aligned.iloc[0] - 1) * 100).tolist()
+            relative = {"stock": stock, "benchmark": index, "difference": stock - index,
+                        "as_of": str(aligned.index[-1])[:10], "sessions": 20}
+    sector = None
+    if data.get("sector") is not None:
+        closes20 = data["sector"].tail(20)
+        if len(closes20) == 20 and closes20.iloc[-1] > 0:
+            average = float(closes20.mean())
+            sector = {"index": req.sector_index, "close": float(closes20.iloc[-1]), "sma20": average,
+                      "direction": "Above 20-day average" if closes20.iloc[-1] > average else
+                                   ("Below 20-day average" if closes20.iloc[-1] < average else "At 20-day average"),
+                      "as_of": str(closes20.index[-1])[:10]}
+    return {"relative": relative, "sector": sector, "events": data["events"], "source": "Upstox",
+            "full_scanner_verified": False}
 
 
 def watchlist_signal(symbol, exchange, instrument, req):
