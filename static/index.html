@@ -221,7 +221,7 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
       <button type="button" class="install-app" id="install-app" hidden>Install app</button>
       <span class="small" id="health" role="status">Checking connection…</span>
       <a class="connect-link" id="primary-connect" href="/auth/upstox/login">Connect Upstox</a>
-      <button class="broker-settings-button" id="open-broker-settings" type="button" aria-label="Upstox and instrument settings" aria-haspopup="dialog" aria-controls="broker-settings" title="Upstox and instrument settings"><span aria-hidden="true">⚙</span></button>
+      <button class="broker-settings-button" id="open-broker-settings" type="button" aria-label="Broker and instrument settings" aria-haspopup="dialog" aria-controls="broker-settings" title="Broker and instrument settings"><span aria-hidden="true">⚙</span></button>
     </div>
   </div>
 </header>
@@ -277,7 +277,7 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 <section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the trend-pullback rules with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="backtest-cost">Estimated costs per side (bps)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include fees and slippage"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
 <section id="research" role="tabpanel" aria-labelledby="tab-research" class="panel hidden">
   <h2>Equity research</h2>
-  <p class="hint">View an in-app report with Upstox market data, fundamentals, technicals, and company events. Connect Upstox to run a report.</p>
+  <p class="hint">View a report with prices and technicals from your selected provider, plus Upstox fundamentals and company events when available.</p>
   <form id="research-form">
     <div class="formgrid">
       <div><label for="research-company">Company name (optional)</label><input id="research-company" maxlength="120" autocomplete="off"></div>
@@ -350,9 +350,30 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 </main>
 <dialog id="broker-settings" class="broker-settings" aria-labelledby="broker-settings-title">
   <div class="broker-settings-heading">
-    <h2 id="broker-settings-title">Upstox and instrument settings</h2>
+    <h2 id="broker-settings-title">Broker and instrument settings</h2>
     <form method="dialog"><button type="submit" autofocus>Close</button></form>
   </div>
+  <div><label for="market-data-provider">Quotes and candles provider</label>
+    <select id="market-data-provider"><option value="upstox">Upstox</option><option value="angel">Angel One SmartAPI</option></select>
+  </div>
+  <p class="hint">Upstox supplies company fundamentals and corporate actions.</p>
+  <details class="portfolio-box">
+    <summary>Connect Angel One</summary>
+    <p id="angel-configuration" class="hint" role="status">Checking SmartAPI configuration…</p>
+    <form id="angel-signin" hidden>
+      <p class="hint">SwingTrade sends your PIN and current TOTP to Angel One to start a market-data session. It does not store them.</p>
+      <label for="angel-client-code">Angel One client code</label>
+      <input id="angel-client-code" required maxlength="24" autocomplete="off" autocapitalize="characters" pattern="[A-Za-z0-9]{2,24}">
+      <label for="angel-pin">Angel One PIN</label>
+      <input id="angel-pin" required type="password" inputmode="numeric" maxlength="8" pattern="[0-9]{4,8}" autocomplete="off">
+      <label for="angel-totp">Current authenticator code (TOTP)</label>
+      <input id="angel-totp" required inputmode="numeric" maxlength="6" pattern="[0-9]{6}" autocomplete="one-time-code">
+      <div class="action-row"><button type="submit">Sign in to Angel One</button></div>
+    </form>
+    <button id="angel-disconnect" type="button" hidden>Disconnect Angel One</button>
+    <p id="angel-status" class="hint" role="status"></p>
+  </details>
+  <h3>Upstox</h3>
   <p class="hint">Your Upstox password and OTP are entered on Upstox’s website.</p>
   <div class="broker-settings-actions">
     <a class="connect-link" href="/auth/upstox/login">Reconnect Upstox</a>
@@ -371,6 +392,88 @@ const brokerSettings = document.getElementById('broker-settings');
 const brokerSettingsButton = document.getElementById('open-broker-settings');
 brokerSettingsButton.addEventListener('click', () => brokerSettings.showModal());
 brokerSettings.addEventListener('close', () => brokerSettingsButton.focus());
+
+const providerPicker = document.getElementById('market-data-provider');
+const angelSignIn = document.getElementById('angel-signin');
+const angelDisconnect = document.getElementById('angel-disconnect');
+const angelStatus = document.getElementById('angel-status');
+let brokerHealth = {};
+try {
+  if (localStorage.getItem('swingtrade.marketProvider') === 'angel') providerPicker.value = 'angel';
+} catch {}
+
+function candleProviderLabel() {
+  return providerPicker.value === 'angel' ? 'Angel One SmartAPI' : 'Upstox';
+}
+
+function renderBrokerHealth() {
+  const health = document.getElementById('health');
+  const angelSelected = providerPicker.value === 'angel';
+  const connected = angelSelected ? brokerHealth.angel_connected : brokerHealth.connected;
+  const configured = angelSelected ? brokerHealth.angel_configured : brokerHealth.credentials_configured;
+  health.dataset.connected = String(Boolean(connected));
+  health.textContent = connected ? `${candleProviderLabel()} connected` :
+    configured ? `${candleProviderLabel()} disconnected` : `${candleProviderLabel()} setup required`;
+  document.getElementById('primary-connect').textContent = brokerHealth.connected ? 'Reconnect Upstox' : 'Connect Upstox';
+  document.getElementById('angel-configuration').textContent = brokerHealth.angel_connected ? 'Angel One connected.' :
+    brokerHealth.angel_configured ? 'Use your Angel One client code and authenticator to connect.' :
+    'SmartAPI needs an ANGEL_ONE_API_KEY in the server environment.';
+  angelSignIn.hidden = !brokerHealth.angel_configured || Boolean(brokerHealth.angel_connected);
+  angelDisconnect.hidden = !brokerHealth.angel_connected;
+}
+
+async function refreshBrokerHealth() {
+  try {
+    const response = await fetch('/api/health', {cache:'no-store'});
+    if (!response.ok) throw new Error('Connection check failed');
+    brokerHealth = await response.json();
+    renderBrokerHealth();
+  } catch {
+    document.getElementById('health').textContent = 'Backend offline';
+  }
+}
+
+function selectMarketProvider(value) {
+  providerPicker.value = value;
+  try { localStorage.setItem('swingtrade.marketProvider', value); } catch {}
+  renderBrokerHealth();
+  hasAnalysis = false;
+  document.getElementById('research-output').hidden = true;
+  document.getElementById('output').classList.add('hidden');
+  for (const id of ['watchlist-results','scanresults','btresult','evidence-results']) document.getElementById(id).replaceChildren();
+  for (const id of ['watchlist-status','scanmeta','evidence-status','research-message']) document.getElementById(id).textContent = '';
+}
+providerPicker.addEventListener('change', () => selectMarketProvider(providerPicker.value));
+
+angelSignIn.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = angelSignIn.querySelector('button');
+  const pin = document.getElementById('angel-pin');
+  const totp = document.getElementById('angel-totp');
+  const body = {client_code:document.getElementById('angel-client-code').value.trim().toUpperCase(), pin:pin.value, totp:totp.value};
+  pin.value = totp.value = '';
+  button.disabled = true;
+  angelStatus.textContent = 'Contacting Angel One…';
+  try {
+    await api('/api/angel/session', body);
+    await refreshBrokerHealth();
+    selectMarketProvider('angel');
+    angelStatus.textContent = 'Angel One is selected for market data.';
+  } catch (error) { angelStatus.textContent = error.message; }
+  finally { button.disabled = false; }
+});
+
+angelDisconnect.addEventListener('click', async () => {
+  angelDisconnect.disabled = true;
+  try {
+    const response = await fetch('/api/angel/session', {method:'DELETE'});
+    if (!response.ok) throw new Error('Could not disconnect Angel One. Try again.');
+    await refreshBrokerHealth();
+    if (providerPicker.value === 'angel') selectMarketProvider('upstox');
+    angelStatus.textContent = 'Angel One disconnected.';
+  } catch (error) { angelStatus.textContent = error.message; }
+  finally { angelDisconnect.disabled = false; }
+});
 
 const installButton = document.getElementById('install-app');
 let installEvent;
@@ -487,7 +590,7 @@ researchForm.addEventListener('submit', async event => {
   const fields = [...researchForm.elements].filter(field => !field.disabled);
   for (const field of fields) field.disabled = true;
   researchOutput.hidden = true;
-  researchMessage.textContent = 'Checking Upstox data…';
+  researchMessage.textContent = 'Checking market data…';
   try {
     const [analysis, evidence] = await Promise.allSettled([
       api('/api/analyze', {...selectedFilters(), symbol, exchange, horizon:horizon.value}),
@@ -551,7 +654,7 @@ function renderResearchReport({analysis, evidence, company, symbol, exchange, di
       pair('Relative performance',relative ? `${fmt(relative.difference)} percentage points` : 'Not verified'),
       pair('Benchmark comparison date',text(relative?.as_of)),
       pair('Sector direction',checks?.sector ? `${checks.sector.index} · ${checks.sector.direction} · ${checks.sector.as_of}` : 'Not verified')
-    ], 'Source: Upstox completed daily and weekly candles.')}
+    ], data?.candle_source ? `Source: ${data.candle_source} completed daily and weekly candles.` : null)}
     <section class="panel"><h3>Company events and news</h3>
       ${events ? `<p class="hint">${escapeHtml(events.source ?? 'Upstox Corporate Actions')} · Checked ${escapeHtml(events.checked_at ?? 'time unavailable')}</p>
         ${events.events.length ? `<ul>${events.events.map(item => `<li>${escapeHtml(item.date)} · ${escapeHtml(item.name)} · ${item.upcoming ? 'Upcoming' : 'Past'}</li>`).join('')}</ul>`
@@ -589,7 +692,7 @@ function newsSource(value) {
 const pair=(k,v)=>`<div class="row"><span class="muted">${k}</span><b>${escapeHtml(fmt(v))}</b></div>`;
 async function api(path, body) {
   const response = await fetch(path, {
-    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    method: 'POST', headers: {'Content-Type': 'application/json', 'X-SwingTrade-Provider': providerPicker.value}, body: JSON.stringify(body)
   });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) {
@@ -640,9 +743,10 @@ function showValidation(history) {
 
 const timeframe = document.getElementById('technical-timeframe');
 let latestTimeframes = {};
+let latestCandleSource;
 function renderTimeframe() {
   const values = latestTimeframes[timeframe.value];
-  document.getElementById('technical-date').textContent = values ? `Upstox · Candle ending ${values.date}` : 'No completed candle data available.';
+  document.getElementById('technical-date').textContent = values ? `${latestCandleSource ?? candleProviderLabel()} · Candle ending ${values.date}` : 'No completed candle data available.';
   document.getElementById('tech').innerHTML = values ? Object.entries(values).filter(([key]) => key !== 'date').map(([key, value]) =>
     pair(key.replaceAll('_', ' ').toUpperCase(), value)).join('') : '';
 }
@@ -686,6 +790,7 @@ function render(d) {
   }
   document.getElementById('plan').innerHTML = '<p class="hint">Entry, stop-loss, targets and quantity are unavailable until all trade conditions are verified.</p>';
   latestTimeframes = d.timeframes ?? {};
+  latestCandleSource = d.candle_source;
   timeframe.value = 'daily';
   renderTimeframe();
 const f = d.fundamental;
@@ -935,15 +1040,7 @@ if (isPagesPreview) {
   manifest.rel = 'manifest';
   manifest.href = '/manifest.webmanifest';
   document.head.append(manifest);
-  const health = document.getElementById('health');
-  fetch('/api/health').then(response => {
-    if (!response.ok) throw new Error('Connection check failed');
-    return response.json();
-  }).then(status => {
-    health.dataset.connected = String(status.connected);
-    if (status.connected) document.getElementById('primary-connect').textContent = 'Reconnect';
-    health.textContent = status.connected ? 'Upstox connected' : status.credentials_configured ? 'Upstox disconnected' : 'Upstox setup required';
-  }).catch(() => { health.textContent = 'Backend offline'; });
+  refreshBrokerHealth();
   if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
 }
 </script><script defer src="static/portfolio.js"></script></body></html>

@@ -71,3 +71,7 @@ Never share your Upstox API secret, access token, password or OTP in ChatGPT or 
 - LTP Quotes V3: https://upstox.com/developer/api-documentation/ltp-v3/
 - Instruments: https://upstox.com/developer/api-documentation/instruments/
 - Rate limits: https://upstox.com/developer/api-documentation/rate-limiting/
+
+### Angel One SmartAPI (optional)
+
+Set `ANGEL_ONE_API_KEY` in the server environment and redeploy. The encrypted session also uses the existing `UPSTOX_CLIENT_SECRET` server secret. In the gear menu, open **Connect Angel One** and sign in with your client code, PIN and current authenticator code. The app forwards these to SmartAPI over HTTPS and stores only the encrypted broker session in a Secure, HttpOnly cookie. Use the provider selector to switch quotes and candles between brokers. Company fundamentals and corporate actions use Upstox. Neither connector places orders.

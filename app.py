@@ -6,7 +6,7 @@ import os, math, json, datetime, time, re
 from typing import Optional, List, Literal
 from contextvars import ContextVar
 from fastapi import Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import RedirectResponse, JSONResponse
 import pandas as pd
 import numpy as np
 from fastapi import FastAPI, HTTPException
@@ -15,6 +15,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+import angel_one
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 app = FastAPI(title="SwingTrade AI — Upstox Edition", version="4.0.0")
@@ -28,11 +30,23 @@ HOSTED = os.getenv("VERCEL") == "1"
 INSTRUMENT_FILE = os.path.join("/tmp" if HOSTED else APP_DIR, "instruments.json")
 TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
 browser_token = ContextVar("browser_token", default="")
+angel_token = ContextVar("angel_token", default="")
+market_provider = ContextVar("market_provider", default="upstox")
+ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/evidence", "/api/portfolio/quotes"}
+ANGEL_COOKIE = "__Host-swingtrade-angel"
 
-def cookie_cipher():
+
+def angel_configured():
+    return bool(angel_one.API_KEY and UPSTOX_CLIENT_SECRET)
+
+
+def provider_name():
+    return "Angel One SmartAPI" if market_provider.get() == "angel" else "Upstox"
+
+def cookie_cipher(provider="upstox"):
     import base64, hashlib
     from cryptography.fernet import Fernet
-    key = hashlib.sha256(("swingtrade.upstox.session:" + UPSTOX_CLIENT_SECRET).encode()).digest()
+    key = hashlib.sha256((f"swingtrade.{provider}.session:" + UPSTOX_CLIENT_SECRET).encode()).digest()
     return Fernet(base64.urlsafe_b64encode(key))
 
 @app.middleware("http")
@@ -47,16 +61,35 @@ async def hosted_session(request: Request, call_next):
                 token = cookie_cipher().decrypt(cookie.encode(), ttl=86400).decode()
             except InvalidToken:
                 pass
+    smart_token = ""
+    if angel_configured():
+        cookie = request.cookies.get(ANGEL_COOKIE)
+        if cookie:
+            try:
+                smart_token = cookie_cipher("angel").decrypt(cookie.encode(), ttl=86400).decode()
+            except InvalidToken:
+                pass
+    selected = "angel" if request.headers.get("X-SwingTrade-Provider") == "angel" else "upstox"
     context = browser_token.set(token)
+    angel_context = angel_token.set(smart_token)
+    provider_context = market_provider.set(selected)
     try:
-        public_routes = ("/api/health", "/api/logout")
-        if HOSTED and request.url.path.startswith("/api/") and request.url.path not in public_routes and not token:
-            return JSONResponse({"detail": "Connect Upstox to continue."}, status_code=401)
+        path = request.url.path
+        public_routes = ("/api/health", "/api/logout", "/api/angel/session")
+        if path in ANGEL_MARKET_ROUTES and selected == "angel" and not smart_token:
+            return JSONResponse({"detail": "Connect Angel One in the gear menu to continue."},
+                                status_code=401, headers={"Cache-Control": "no-store"})
+        requires_upstox = not (path in ANGEL_MARKET_ROUTES and selected == "angel")
+        if HOSTED and path.startswith("/api/") and path not in public_routes and requires_upstox and not token:
+            return JSONResponse({"detail": "Connect Upstox to continue."}, status_code=401,
+                                headers={"Cache-Control": "no-store"})
         response = await call_next(request)
         if HOSTED and request.url.path.startswith(("/auth/", "/api/")):
             response.headers["Cache-Control"] = "no-store"
         return response
     finally:
+        market_provider.reset(provider_context)
+        angel_token.reset(angel_context)
         browser_token.reset(context)
 
 _OAUTH_STATE=None
@@ -100,20 +133,41 @@ def available_instruments():
 def resolve_instrument(symbol,exchange):
     return available_instruments().get(f"{exchange.upper()}:{symbol.upper()}")
 
+def angel_instrument(symbol, exchange, instrument):
+    token = angel_one.instrument_token(exchange, symbol, instrument)
+    if not token:
+        raise angel_one.AngelError("Listing was not found in Angel One’s instrument list.")
+    return token
+
+
 def candle_df(symbol,exchange,inst, *, timeout=25):
-    from urllib.parse import quote
-    end=datetime.date.today(); start=end-datetime.timedelta(days=1900)
-    key=quote(str(inst["instrument_key"]),safe="")
-    url=f"https://api.upstox.com/v3/historical-candle/{key}/days/1/{end.isoformat()}/{start.isoformat()}"
-    result=upstox_get(url, timeout=timeout)
-    rows=(result.get("data") or {}).get("candles") or []
-    if not rows: raise RuntimeError("Upstox returned no daily candles for this instrument.")
+    if market_provider.get() == "angel":
+        token = angel_instrument(symbol, exchange, inst)
+        segment = "NSE" if inst["instrument_key"].startswith("NSE_INDEX|") else exchange
+        rows = angel_one.candles(angel_token.get(), segment, token, timeout)
+    else:
+        from urllib.parse import quote
+        end = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        start = end - datetime.timedelta(days=1900)
+        key = quote(str(inst["instrument_key"]), safe="")
+        url = f"https://api.upstox.com/v3/historical-candle/{key}/days/1/{end.isoformat()}/{start.isoformat()}"
+        result = upstox_get(url, timeout=timeout)
+        rows = (result.get("data") or {}).get("candles")
+    if not isinstance(rows, list) or not rows:
+        raise RuntimeError(f"{provider_name()} returned no daily candles for this instrument.")
     df=pd.DataFrame(rows,columns=["date","open","high","low","close","volume","oi"][:len(rows[0])])
     df["date"]=pd.to_datetime(df["date"],errors="coerce",utc=True).dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
     for c in ["open","high","low","close","volume"]: df[c]=pd.to_numeric(df[c],errors="coerce")
     return df.dropna(subset=["date","open","high","low","close","volume"]).sort_values("date").drop_duplicates("date", keep="last").reset_index(drop=True)
 
-def get_ltp(inst):
+def get_ltp(inst, symbol=None, exchange=None):
+    if market_provider.get() == "angel":
+        token = angel_instrument(symbol, exchange, inst)
+        quotes = angel_one.quotes(angel_token.get(), {exchange: [token]})
+        row = next(iter(quotes), {})
+        if financial_number(row.get("ltp")) is None:
+            raise angel_one.AngelError("Angel One did not return a last traded price.")
+        return {"last_price": row["ltp"], "exchTradeTime": angel_one.timestamp(row.get("exchTradeTime"))}
     result=upstox_get("https://api.upstox.com/v3/market-quote/ltp",params={"instrument_key":inst["instrument_key"]})
     data=result.get("data") or {}; quote=next(iter(data.values()),None)
     if not quote or quote.get("last_price") is None: raise RuntimeError("Upstox LTP response did not contain a last price.")
@@ -244,6 +298,8 @@ def statement_values(rows, label, aliases, period=None):
 
 
 def fundamentals(symbol, exchange, instrument, *, extended=False):
+    if market_provider.get() == "angel" and not read_access_token() and not FMP_KEY:
+        return {"available": False, "reason": "Connect Upstox for company fundamentals."}
     isin = instrument.get("isin") or instrument.get("instrument_key", "").partition("|")[2]
     if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
         return fmp_fundamentals(symbol, exchange) if FMP_KEY else {
@@ -344,7 +400,7 @@ def make_plan(price,ta,capital,risk_pct,days):
 def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15,technical=None):
     ta=technical if technical is not None else technical_analysis(candle_df(symbol,exchange,inst))
     f=fundamentals(symbol,exchange,inst)
-    qd=get_ltp(inst); price=float(qd.get("last_price") or ta["last_close"])
+    qd=get_ltp(inst, symbol, exchange) if market_provider.get() == "angel" else get_ltp(inst); price=float(qd.get("last_price") or ta["last_close"])
     prev=ta["last_close"]; chg=(price-prev)/prev*100 if prev else 0
     fscore=None
     core=[f.get("roe"),f.get("debt_equity"),f.get("pe"),f.get("net_income")]
@@ -360,7 +416,7 @@ def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15,technical
     verdict="BUY CANDIDATE" if ta["score"]>=75 and fscore is not None and fscore>=65 and bullish_structure and plan["suggested_quantity"]>0 else ("AVOID" if ta["score"]<35 else "WAIT / HOLD")
     return {"symbol":symbol,"exchange":exchange,"company":f.get("company") or symbol,"price":round(price,2),
       "change_pct":round(chg,2),"data_timestamp":qd.get("exchTradeTime") or qd.get("exchFeedTime"),
-      "data_source":"Upstox API","technical":ta,"fundamental":f,"fundamental_score":fscore,
+      "data_source":provider_name(),"technical":ta,"fundamental":f,"fundamental_score":fscore,
       "verdict":verdict,"trade_plan":plan}
 
 class ResearchFilters(BaseModel):
@@ -423,7 +479,51 @@ def service_worker():
 def health():
     return {"status":"ok","broker":"Upstox","credentials_configured":bool(UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET),
             "connected":bool(read_access_token()), "hosted":HOSTED,"fundamentals_configured":bool(read_access_token() or FMP_KEY),
-            "universe_size":len(load_instruments())}
+            "universe_size":len(load_instruments()),
+            "angel_configured":angel_configured(), "angel_connected":bool(angel_token.get())}
+
+def ensure_same_origin(request):
+    origin = request.headers.get("origin")
+    if origin != str(request.base_url).rstrip("/"):
+        raise HTTPException(403, "Open the SwingTrade dashboard directly to manage the Angel One connection.")
+
+
+@app.post("/api/angel/session")
+async def angel_session(request: Request):
+    from starlette.concurrency import run_in_threadpool
+
+    ensure_same_origin(request)
+    if not angel_configured():
+        raise HTTPException(503, "Angel One SmartAPI is awaiting server configuration.")
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        raise HTTPException(415, "Use the SwingTrade sign-in form.")
+    try:
+        body = await request.json()
+        client, pin, totp = (body.get(key, "") for key in ("client_code", "pin", "totp"))
+        if not all(isinstance(value, str) for value in (client, pin, totp)):
+            raise ValueError
+        if not (re.fullmatch(r"[A-Za-z0-9]{2,24}", client)
+                and re.fullmatch(r"[0-9]{4,8}", pin) and re.fullmatch(r"[0-9]{6}", totp)):
+            raise ValueError
+    except (ValueError, AttributeError):
+        raise HTTPException(422, "Enter a valid Angel One client code, PIN, and six-digit TOTP.") from None
+    try:
+        token = await run_in_threadpool(angel_one.login, client, pin, totp)
+    except angel_one.AngelError as error:
+        raise HTTPException(401, str(error)) from None
+    response = JSONResponse({"connected": True}, headers={"Cache-Control": "no-store"})
+    response.set_cookie(ANGEL_COOKIE, cookie_cipher("angel").encrypt(token.encode()).decode(),
+                        max_age=86400, secure=True, httponly=True, samesite="lax")
+    return response
+
+
+@app.delete("/api/angel/session")
+def disconnect_angel(request: Request):
+    ensure_same_origin(request)
+    response = JSONResponse({"connected": False}, headers={"Cache-Control": "no-store"})
+    response.delete_cookie(ANGEL_COOKIE, secure=True, httponly=True)
+    return response
+
 
 @app.get("/auth/upstox/login")
 def upstox_login():
@@ -496,7 +596,20 @@ def research_exchanges(exchange):
     return (market,)
 
 
-def market_snapshot(exchange, instrument, candles):
+def market_snapshot(exchange, instrument, candles, symbol=None):
+    if market_provider.get() == "angel":
+        token = angel_instrument(symbol, exchange, instrument)
+        quotes = angel_one.quotes(angel_token.get(), {exchange: [token]}, timeout=8)
+        quote = next(iter(quotes), {})
+        ltp = financial_number(quote.get("ltp"))
+        return {
+            "ltp": ltp, "price": ltp, "price_kind": "Last traded price", "market_status": "Not verified",
+            "quote_time": angel_one.timestamp(quote.get("exchFeedTime")),
+            "last_trade_time": angel_one.timestamp(quote.get("exchTradeTime")),
+            "previous_close": financial_number(quote.get("close")), "high": financial_number(quote.get("high")),
+            "low": financial_number(quote.get("low")), "volume": financial_number(quote.get("tradeVolume")),
+            "vwap": financial_number(quote.get("avgPrice")), "source": "Angel One SmartAPI · Full Market Data",
+        }
     try:
         status = upstox_get(f"https://api.upstox.com/v2/market/status/{exchange}", timeout=6)["data"]["status"]
     except (RuntimeError, OSError, ValueError, KeyError, TypeError):
@@ -564,7 +677,7 @@ def strict_research(symbol, exchange, instrument, req, candles):
     signals = signal_mask(frame, req.strategy)
     history = validation(frame, signals, req)
     technical = technical_analysis(frame)
-    market = market_snapshot(exchange, instrument, candles)
+    market = market_snapshot(exchange, instrument, candles, symbol) if market_provider.get() == "angel" else market_snapshot(exchange, instrument, candles)
     financials = fundamentals(symbol, exchange, instrument, extended=True)
     bullish = frame.iloc[-1].ema20 > frame.iloc[-1].ema50 > frame.iloc[-1].ema200
     bearish = frame.iloc[-1].ema20 < frame.iloc[-1].ema50 < frame.iloc[-1].ema200
@@ -600,7 +713,7 @@ def strict_research(symbol, exchange, instrument, req, candles):
         "symbol": symbol, "exchange": exchange, "company": financials.get("company") or instrument.get("name") or symbol,
         "price": market["price"], "change_pct": None, "technical": technical, "fundamental": financials,
         "fundamental_score": None, "trade_plan": None, "market_data": market, "position": position,
-        "timeframes": timeframes, "verdict": action,
+        "timeframes": timeframes, "candle_source": provider_name(), "verdict": action,
         "decision": {"action": action, "confidence": "LOW", "reasons": gaps, "risk_tolerance": getattr(req, "risk_tolerance", None),
                      "trend": "Bullish" if bullish else ("Bearish" if bearish else "Sideways"),
                      "reversal": reversal_checks(frame), "confirmed_signal": bool(signals.iloc[-1])},
@@ -673,6 +786,30 @@ def analyze(req:AnalyzeRequest):
 @app.post("/api/portfolio/quotes")
 def portfolio_quotes(req: PortfolioQuoteRequest):
     universe = available_instruments()
+    if market_provider.get() == "angel":
+        lookup = {}
+        for listing in req.listings:
+            instrument = universe.get(f"{listing.exchange}:{listing.symbol}")
+            if instrument:
+                token = angel_one.instrument_token(listing.exchange, listing.symbol, instrument)
+                if token:
+                    lookup[(listing.exchange, token)] = listing
+        groups = {}
+        for exchange, token in lookup:
+            groups.setdefault(exchange, []).append(token)
+        try:
+            raw_quotes = angel_one.quotes(angel_token.get(), groups) if groups else []
+        except angel_one.AngelError as error:
+            raise HTTPException(401 if "session expired" in str(error) else 502, str(error)) from None
+        results = []
+        for quote in raw_quotes:
+            listing = lookup.get((quote.get("exchange"), str(quote.get("symbolToken"))))
+            price = financial_number(quote.get("ltp"))
+            if listing and price is not None and price > 0:
+                results.append({**listing.model_dump(), "price": price,
+                    "time": angel_one.timestamp(quote.get("exchFeedTime")),
+                    "trade_time": angel_one.timestamp(quote.get("exchTradeTime")), "source": provider_name()})
+        return {"quotes": results}
     lookup = {}
     for listing in req.listings:
         instrument = universe.get(f"{listing.exchange}:{listing.symbol}")
@@ -767,7 +904,7 @@ def scanner_evidence(req: EvidenceRequest):
                       "direction": "Above 20-day average" if closes20.iloc[-1] > average else
                                    ("Below 20-day average" if closes20.iloc[-1] < average else "At 20-day average"),
                       "as_of": str(closes20.index[-1])[:10]}
-    return {"relative": relative, "sector": sector, "events": data["events"], "source": "Upstox",
+    return {"relative": relative, "sector": sector, "events": data["events"], "source": provider_name() + " · historical candles; company events via Upstox",
             "full_scanner_verified": False}
 
 
@@ -809,18 +946,18 @@ def scan_watchlist(req: WatchlistScanRequest):
         try:
             return watchlist_signal(symbol, exchange, instrument, req)
         except (RuntimeError, ValueError, OSError) as error:
-            if "Upstox access token expired" in str(error):
+            if "access token expired" in str(error) or "session expired" in str(error):
                 return {"symbol": symbol, "exchange": exchange, "expired": True}
-            return {"symbol": symbol, "exchange": exchange, "error": "Upstox price history unavailable."}
+            return {"symbol": symbol, "exchange": exchange, "error": f"{provider_name()} price history unavailable."}
 
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = [pool.submit(copy_context().run, screen, *listing) for listing in listings]
         results = [job.result() for job in jobs]
     if any(result.get("expired") for result in results):
-        raise HTTPException(401, "Upstox access token expired. Reconnect and run the scan again.")
+        raise HTTPException(401, f"{provider_name()} session expired. Reconnect and run the scan again.")
     results.sort(key=lambda item: (not item.get("triggered", False), item["symbol"], item["exchange"]))
     return {"results": results, "not_found": [symbol for symbol in symbols if symbol not in found],
-            "strategy_name": NAMES[req.strategy], "source": "Upstox historical daily candles"}
+            "strategy_name": NAMES[req.strategy], "source": f"{provider_name()} historical daily candles"}
 
 
 @app.post("/api/scan")
@@ -954,6 +1091,6 @@ def backtest(req:BacktestRequest):
             history = validation(prepared, signal_mask(prepared, req.strategy), req)
         except Exception as error:
             raise HTTPException(502, str(error)) from error
-        return {"strategy_name": NAMES[req.strategy], "validation": history}
+        return {"strategy_name": NAMES[req.strategy], "validation": history, "source": provider_name()}
     try: return run_backtest(s,ex,inst,req.lookback_days,req.initial_capital)
     except Exception as e: raise HTTPException(502,str(e))

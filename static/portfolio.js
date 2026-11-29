@@ -166,12 +166,12 @@
 
   $('refresh-portfolio').addEventListener('click', async () => {
     if (isPagesPreview || !state.holdings.length) {
-      $('portfolio-status').textContent = isPagesPreview ? 'Open the live dashboard for Upstox prices.' : 'Add a holding first.';
+      $('portfolio-status').textContent = isPagesPreview ? 'Open the live dashboard for broker prices.' : 'Add a holding first.';
       return;
     }
     const button = $('refresh-portfolio');
     button.disabled = true;
-    $('portfolio-status').textContent = 'Refreshing Upstox prices…';
+    $('portfolio-status').textContent = 'Refreshing broker prices…';
     try {
       const prices = await getQuotes(state.holdings);
       quotes.clear();
@@ -387,7 +387,7 @@
     }
     const button = event.target.querySelector('button');
     button.disabled = true;
-    status.textContent = 'Checking Upstox evidence…';
+    status.textContent = 'Checking broker evidence…';
     $('evidence-results').replaceChildren();
     try {
       const data = await api('/api/scan/evidence', {symbol, exchange:$('evidence-exchange').value, sector_index:sector || null});
