@@ -16,7 +16,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 </style></head><body>
 <header><div><div class="brand">SwingTrade <span>AI</span></div><div class="small">Upstox API · NSE / BSE · Swing trading research</div></div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="small" id="health">Checking API…</span><a class="connect-link" href="/auth/upstox/login" style="text-decoration:none">Connect Upstox</a></div></header>
 <main>
-<p id="pages-notice" class="panel hint hidden">This preview needs a running SwingTrade backend and an Upstox connection for stock analysis, scanning, and backtesting.</p>
+<p id="pages-notice" class="panel hint hidden">Live quotes, scanning, and backtesting require a hosted FastAPI backend and an Upstox connection.</p>
 <div class="tabs"><button class="tab active" onclick="showTab('single',this)">Stock analysis</button><button class="tab" onclick="showTab('scanner',this)">Daily Top 10 Scanner</button><button class="tab" onclick="showTab('backtest',this)">Strategy backtest</button></div>
 <section id="single" class="panel"><h2>Analyse individual stock</h2><div class="formgrid">
 <div><label>Stock symbol</label><input id="symbol" placeholder="e.g. SUZLON" value="SUZLON"></div>
