@@ -1,4 +1,4 @@
-import os, math, json, datetime, time
+import os, math, json, datetime, time, re
 from typing import Optional, List, Literal
 from contextvars import ContextVar
 from fastapi import Request
@@ -72,9 +72,9 @@ def upstox_headers():
     if not token: raise RuntimeError("Upstox is not connected. Click Connect Upstox and complete secure login.")
     return {"Authorization":f"Bearer {token}","Accept":"application/json","Content-Type":"application/json"}
 
-def upstox_get(url, params=None):
+def upstox_get(url, params=None, *, timeout=25):
     import requests
-    r=requests.get(url,headers=upstox_headers(),params=params,timeout=25)
+    r=requests.get(url,headers=upstox_headers(),params=params,timeout=timeout)
     if r.status_code==401: raise RuntimeError("Upstox access token expired. Please connect to Upstox again.")
     if not r.ok: raise RuntimeError(f"Upstox API error {r.status_code}: {r.text[:500]}")
     payload=r.json()
@@ -218,22 +218,97 @@ def technical_analysis(df):
       "chart":[{"date":str(z.date)[:10],"close":round(float(z.close),2)} for z in d.tail(100).itertuples()],
       "last_close":round(float(x.close),2)}
 
-def fundamentals(symbol,exchange):
-    if not FMP_KEY: return {"available":False,"reason":"FMP_API_KEY not configured"}
+def financial_number(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        number = float(str(value).replace(",", "").strip().removesuffix("%"))
+    except ValueError:
+        return None
+    return number if math.isfinite(number) else None
+
+
+def statement_values(rows, label, aliases, period=None):
+    for row in rows:
+        if isinstance(row, dict) and str(row.get(label, "")).strip().casefold() in aliases:
+            for record in row.get("history") or []:
+                if isinstance(record, dict) and (not period or period == record.get("period")):
+                    value = financial_number(record.get("value"))
+                    if value is not None:
+                        return value, record.get("period")
+    return None, None
+
+
+def fundamentals(symbol, exchange, instrument):
+    isin = instrument.get("isin") or instrument.get("instrument_key", "").partition("|")[2]
+    if not re.fullmatch(r"[A-Z]{2}[A-Z0-9]{9}[0-9]", isin):
+        return fmp_fundamentals(symbol, exchange) if FMP_KEY else {
+            "available": False, "reason": "The instrument has no valid ISIN for company fundamentals."
+        }
+
+    def fetch(endpoint, empty, params=None):
+        try:
+            payload = upstox_get(f"https://api.upstox.com/v2/fundamentals/{isin}/{endpoint}", params, timeout=6)
+            data = payload.get("data")
+            return data if isinstance(data, type(empty)) else empty
+        except (RuntimeError, ValueError, OSError):
+            return empty
+
+    ratios = {row["name"]: financial_number(row.get("company_value"))
+              for row in fetch("key-ratios", []) if isinstance(row, dict) and isinstance(row.get("name"), str)}
+    income = fetch("income-statement", {}, {"type": "consolidated", "time_period": "yearly", "fs": "true"})
+    rows = income.get("income_statement") or []
+    revenue, revenue_period = statement_values(rows, "category", {"revenue"})
+    profit, profit_period = statement_values(rows, "category", {"net_profit"})
+    period = profit_period or revenue_period
+    if period and revenue_period != period:
+        revenue, _ = statement_values(rows, "category", {"revenue"}, period)
+    eps, _ = statement_values(income.get("full_statement") or [], "particular", {"eps - basic", "basic eps"}, period)
+
+    balance = fetch("balance-sheet", {}, {"type": "consolidated", "fs": "true"})
+    balance_rows = balance.get("full_statement") or []
+    debt, balance_period = statement_values(balance_rows, "particular", {"total debt", "total borrowings"}, period)
+    equity, _ = statement_values(balance_rows, "particular",
+        {"total equity", "total shareholders' equity", "total shareholder equity", "shareholders' funds"}, balance_period
+    )
+    debt_equity = debt / equity if debt is not None and equity is not None and equity > 0 and balance_period else None
+    profile = fetch("profile", {})
+    roe = ratios.get("ROE")
+    values = {"pe": ratios.get("P/E"), "pb": ratios.get("P/B"), "roe": roe / 100 if roe is not None else None,
+              "debt_equity": debt_equity, "revenue": revenue, "net_income": profit, "eps": eps}
+    if not any(value is not None for value in values.values()):
+        if FMP_KEY:
+            fallback = fmp_fundamentals(symbol, exchange)
+            if fallback.get("available"):
+                return fallback
+        return {"available": False, "company": instrument.get("name"), "sector": profile.get("sector"),
+                "reason": "Upstox did not return financial figures for this listing. Reconnect and retry if your session expired."}
+    result = {"available": True, "source": "Upstox", "company": instrument.get("name"),
+              "sector": profile.get("sector"), "period": period, "units": income.get("units_in"), **values}
+    if FMP_KEY:
+        result["news"] = fmp_fundamentals(symbol, exchange, news_only=True).get("news", [])
+    return result
+
+
+def fmp_fundamentals(symbol,exchange, *, news_only=False):
+    if not FMP_KEY: return {"available":False,"reason":"The optional fundamentals provider is not configured."}
     ticker=symbol.upper()+(".NS" if exchange.upper()=="NSE" else ".BO")
     def get(ep):
         import requests
         r=requests.get("https://financialmodelingprep.com/stable/"+ep,params={"symbol":ticker,"apikey":FMP_KEY},timeout=15)
         return r.json() if r.ok else []
     try:
+        if news_only:
+            news = get("news/stock")
+            return {"news": news[:5] if isinstance(news, list) else []}
         p=get("profile"); inc=get("income-statement"); rat=get("ratios"); news=get("news/stock")
         p=p[0] if isinstance(p,list) and p else {}; inc=inc[0] if isinstance(inc,list) and inc else {}; rat=rat[0] if isinstance(rat,list) and rat else {}
-        return {"available":bool(p or inc or rat),"company":p.get("companyName"),"sector":p.get("sector"),
+        return {"available":bool(inc or rat),"source":"Financial Modeling Prep","company":p.get("companyName"),"sector":p.get("sector"),
           "industry":p.get("industry"),"pe":rat.get("priceToEarningsRatio"),"pb":rat.get("priceToBookRatio"),
           "roe":rat.get("returnOnEquity"),"debt_equity":rat.get("debtToEquityRatio"),
           "revenue":inc.get("revenue"),"net_income":inc.get("netIncome"),"eps":inc.get("eps"),
           "news":news[:5] if isinstance(news,list) else []}
-    except Exception as e: return {"available":False,"reason":str(e)}
+    except Exception: return {"available":False,"reason":"The optional fundamentals provider did not return data."}
 
 def make_plan(price,ta,capital,risk_pct,days):
     support=float(ta.get("support") or price*.95)
@@ -252,7 +327,7 @@ def make_plan(price,ta,capital,risk_pct,days):
 
 def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15,technical=None):
     ta=technical if technical is not None else technical_analysis(candle_df(symbol,exchange,inst))
-    f=fundamentals(symbol,exchange)
+    f=fundamentals(symbol,exchange,inst)
     qd=get_ltp(inst); price=float(qd.get("last_price") or ta["last_close"])
     prev=ta["last_close"]; chg=(price-prev)/prev*100 if prev else 0
     fscore=None
@@ -301,7 +376,7 @@ def service_worker():
 @app.get("/api/health")
 def health():
     return {"status":"ok","broker":"Upstox","credentials_configured":bool(UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET),
-            "connected":bool(read_access_token()), "hosted":HOSTED,"fundamentals_configured":bool(FMP_KEY),
+            "connected":bool(read_access_token()), "hosted":HOSTED,"fundamentals_configured":bool(read_access_token() or FMP_KEY),
             "universe_size":len(load_instruments())}
 
 @app.get("/auth/upstox/login")

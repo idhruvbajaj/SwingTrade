@@ -9,7 +9,7 @@ A responsive NSE/BSE swing-trading research dashboard using Upstox Developer API
 - RSI, MACD, EMA/SMA, ADX approximation, Bollinger Bands and Supertrend approximation.
 - Risk-based position sizing capped by both risk budget and available capital.
 - Top 10 technical momentum scanner.
-- Optional FMP fundamentals/news. If key fundamental fields are unavailable, the app does not fabricate a fundamental score or show a BUY CANDIDATE.
+- Company fundamentals from Upstox via ISIN. FMP is an optional fallback and news provider. If key fundamental fields are unavailable, the app does not fabricate a fundamental score or show a BUY CANDIDATE.
 - Historical EMA 9/21 crossover backtest with trade log, win rate, profit factor and drawdown.
 - No order placement or automatic trading.
 

@@ -318,7 +318,18 @@ function renderStrategyResult(data) {
 function render(d){renderStrategyResult(d);hasAnalysis = true;document.getElementById('output').classList.toggle('hidden', document.getElementById('tab-single').getAttribute('aria-selected') !== 'true');document.getElementById('name').textContent=d.company+' · '+d.symbol+' · '+d.exchange;document.getElementById('price').textContent='₹'+fmt(d.price);document.getElementById('change').textContent=(d.change_pct>=0?'+':'')+fmt(d.change_pct)+'% vs last daily close';let v=document.getElementById('verdict');v.textContent=d.verdict;v.className='verdict '+(d.verdict.includes('BUY')?'buy':d.verdict==='AVOID'?'sell':'wait');document.getElementById('stamp').textContent='Upstox · '+(d.data_timestamp||'time unavailable');let t=d.technical,p=d.trade_plan;document.getElementById('ts').textContent=t.score+'/100';document.getElementById('fs').textContent=d.fundamental_score===null?'Unavailable':d.fundamental_score+'/100';document.getElementById('rsi').textContent=fmt(t.rsi);document.getElementById('adx').textContent=fmt(t.adx);
 document.getElementById('plan').innerHTML=[pair('Entry','₹'+fmt(p.entry)),pair('Stop loss','₹'+fmt(p.stop_loss)),pair('Target 1','₹'+fmt(p.target1)),pair('Target 2','₹'+fmt(p.target2)),pair('Risk budget','₹'+fmt(p.risk_budget)),pair('Suggested shares',p.suggested_quantity),pair('Risk/reward',p.risk_reward+':1')].join('');
 document.getElementById('tech').innerHTML=[pair('EMA 9',t.ema9),pair('EMA 21',t.ema21),pair('SMA 20',t.sma20),pair('SMA 50',t.sma50),pair('SMA 200',t.sma200),pair('MACD',t.macd),pair('Supertrend',t.supertrend),pair('Bollinger upper',t.bb_upper),pair('Bollinger lower',t.bb_lower),pair('Support',t.support),pair('Resistance',t.resistance)].join('');
-let f=d.fundamental;document.getElementById('fund').innerHTML=[pair('Sector',f.sector),pair('P/E',f.pe),pair('P/B',f.pb),pair('ROE',f.roe),pair('Debt/equity',f.debt_equity),pair('Revenue',f.revenue),pair('Net income',f.net_income),pair('EPS',f.eps)].join('');document.getElementById('fundnote').textContent=f.available?'Provider-reported fields; verify periods and units.':'No fundamentals returned. Add an eligible FMP key/plan. The app will not invent a score.';
+const f = d.fundamental;
+const money = value => value == null ? null : f.units === 'crore' ? `₹${fmt(value)} crore` : fmt(value);
+document.getElementById('fund').innerHTML = [
+  pair('Sector', f.sector), pair('P/E', f.pe), pair('P/B', f.pb),
+  pair('ROE', f.roe == null ? null : `${fmt(f.roe * 100)}%`), pair('Debt/equity', f.debt_equity),
+  pair('Revenue', money(f.revenue)), pair('Net income', money(f.net_income)),
+  pair('EPS', f.source === 'Upstox' && f.eps != null ? `₹${fmt(f.eps)}` : f.eps)
+].join('');
+const sourceNote = [f.source, f.period ? `Annual statement · ${f.period}` : null].filter(Boolean).join(' · ');
+document.getElementById('fundnote').textContent = f.available
+  ? sourceNote + (d.fundamental_score == null ? ' · Some figures needed for a score are unavailable.' : '')
+  : f.reason || 'No company fundamentals were returned for this listing.';
 document.getElementById('reasons').innerHTML=(t.reasons||[]).map(x=>'• '+escapeHtml(x)).join('<br>');let n=f.news||[];document.getElementById('news').innerHTML=n.length?'<h3>News</h3>'+n.map(x=>`<p>${escapeHtml(x.title||'News')} · ${escapeHtml(x.publishedDate||'')} ${newsSource(x.url)}</p>`).join(''):'No news feed data returned.';
 renderPriceChart(t.chart);
 }
