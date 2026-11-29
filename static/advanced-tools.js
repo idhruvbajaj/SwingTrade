@@ -206,7 +206,7 @@
   universe.addEventListener('change',setUniverse);
   setUniverse();
   const btForm = $('advanced-backtest-form'), output = $('btresult'), btStatus = $('bterr');
-  let csvRows = [];
+  let csvRows = [], csvMetrics = [];
 
   function listingInput() {
     if (universe.value === 'scanner') return advancedShortlist.map(({exchange,symbol})=>({exchange,symbol}));
@@ -272,6 +272,10 @@
         (row.reason ? `<p>${value(row.reason)}</p>` : Object.entries(row.splits).map(([key,stats])=>
           `<h3>${splitNames[key]}</h3>${splitGrid(stats,params.cost_bps==null)}`).join(''));
       if (row.splits) {
+        for (const [split, stats] of Object.entries(row.splits)) {
+          csvMetrics.push([report.exchange,report.symbol,row.name,split,row.decision,stats.trades,stats.win_rate,
+            stats.net_profit,stats.return_pct,stats.max_drawdown_pct,stats.profit_factor,stats.benchmark_return]);
+        }
         const stats = holdout(row);
         const timeSeries = document.createElement('div');
         timeSeries.innerHTML = `<h3>Holdout equity</h3><canvas class="advanced-chart" role="img" aria-label="Holdout equity curve"></canvas>
@@ -340,7 +344,7 @@
     const control = new AbortController();
     backtestRun = control;
     clear(output);
-    csvRows = [];
+    csvRows = []; csvMetrics = [];
     $('bt-download').hidden=true;
     $('bt-stop-run').hidden=false;
     $('btbtn').disabled=true;
@@ -377,7 +381,7 @@
         if (control.signal.aborted) return;
       } while(offset!==null);
       btStatus.textContent += ` · Run ${dateTime(lastRun)}`;
-      $('bt-download').hidden=!csvRows.length;
+      $('bt-download').hidden=!csvRows.length && !csvMetrics.length;
       $('bt-download').dataset.single=String(single);
       $('bt-download').dataset.params=JSON.stringify(params);
       $('bt-download').dataset.run=lastRun;
@@ -401,7 +405,11 @@
     const headers = button.dataset.single==='true'
       ? ['Exchange','Symbol','Strategy','Period','Entry date','Exit date','Quantity','Entry','Exit','Stop','Target','Exit reason','Gross','Costs','Net']
       : ['Exchange','Symbol','Strategy','Decision','Holdout trades','Holdout win rate','Holdout return','Holdout drawdown','Holdout profit factor'];
-    const fields = [['Run timestamp',button.dataset.run],['Parameters',button.dataset.params],headers,...csvRows];
+    const summary = csvMetrics.length ? [
+      ['Exchange','Symbol','Strategy','Period','Decision','Trades','Win rate','P&L','Return','Drawdown','Profit factor','Benchmark return'],
+      ...csvMetrics,[]
+    ] : [];
+    const fields = [['Run timestamp',button.dataset.run],['Parameters',button.dataset.params],...summary,headers,...csvRows];
     const escapeCell = value => {
       const raw = String(value ?? '');
       return '"' + (typeof value === 'string' && /^[=+@-]/.test(raw) ? "'" + raw : raw).replaceAll('"','""') + '"';
