@@ -1,4 +1,4 @@
-const CACHE = 'swingtrade-ai-shell-v12';
+const CACHE = 'swingtrade-ai-shell-v13';
 const SHELL = ['/', '/manifest.webmanifest', '/static/icon-192.png', '/static/icon-512.png', '/static/portfolio.js'];
 self.addEventListener('install', event => { event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', event => { event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith('swingtrade-ai-shell-') && key !== CACHE).map(key => caches.delete(key))))); self.clients.claim(); });

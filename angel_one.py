@@ -53,13 +53,14 @@ def post(path, payload, token=None, *, timeout=12):
     if not isinstance(body, dict):
         raise AngelError("Angel One returned an unexpected response.")
     code = body.get("errorcode")
-    if not response.ok or body.get("status") is not True:
-        if code in {"AG8001", "AG8002", "AG8003"} or response.status_code == 401:
+    if not response.ok or str(body.get("status")).lower() != "true":
+        if token is not None and (code in {"AG8001", "AG8002", "AG8003"} or response.status_code == 401):
             raise AngelError("Angel One session expired. Reconnect in the gear menu.")
         if response.status_code == 429:
             raise AngelError("Angel One rate limit reached. Try again shortly.")
         if token is None:
-            raise AngelError("Angel One sign-in failed. Check the client code, PIN, and current TOTP.")
+            suffix = f" ({code})" if isinstance(code, str) and re.fullmatch(r"[A-Z]{2}[0-9]{4,6}", code) else ""
+            raise AngelError(f"Angel One sign-in failed{suffix}. Check the client code, PIN, and current TOTP.")
         raise AngelError("Angel One could not complete the market-data request.")
     return body.get("data")
 

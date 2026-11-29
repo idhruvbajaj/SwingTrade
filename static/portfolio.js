@@ -412,6 +412,17 @@
     finally { button.disabled = false; }
   });
 
+  document.addEventListener('swingtrade:provider-change', () => {
+    quotes.clear();
+    for (const rule of state.rules) {
+      if (rule.type === 'event') continue;
+      rule.previous = null;
+      rule.lastTime = null;
+    }
+    save();
+    renderHoldings();
+    $('portfolio-status').textContent = '';
+  });
   renderLists();
   renderHoldings();
   renderAlerts();

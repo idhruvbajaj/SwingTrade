@@ -41,7 +41,7 @@ def angel_configured():
 
 
 def provider_name():
-    return "Angel One SmartAPI" if market_provider.get() == "angel" else "Upstox"
+    return "Angel One" if market_provider.get() == "angel" else "Upstox"
 
 def cookie_cipher(provider="upstox"):
     import base64, hashlib
@@ -494,7 +494,7 @@ async def angel_session(request: Request):
 
     ensure_same_origin(request)
     if not angel_configured():
-        raise HTTPException(503, "Angel One SmartAPI is awaiting server configuration.")
+        raise HTTPException(503, "Angel One is awaiting server configuration.")
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
         raise HTTPException(415, "Use the SwingTrade sign-in form.")
     try:
@@ -608,7 +608,7 @@ def market_snapshot(exchange, instrument, candles, symbol=None):
             "last_trade_time": angel_one.timestamp(quote.get("exchTradeTime")),
             "previous_close": financial_number(quote.get("close")), "high": financial_number(quote.get("high")),
             "low": financial_number(quote.get("low")), "volume": financial_number(quote.get("tradeVolume")),
-            "vwap": financial_number(quote.get("avgPrice")), "source": "Angel One SmartAPI · Full Market Data",
+            "vwap": financial_number(quote.get("avgPrice")), "source": "Angel One · Full Market Data",
         }
     try:
         status = upstox_get(f"https://api.upstox.com/v2/market/status/{exchange}", timeout=6)["data"]["status"]

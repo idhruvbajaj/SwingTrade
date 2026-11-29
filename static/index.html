@@ -1,4 +1,4 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#153c30"><meta name="apple-mobile-web-app-title" content="SwingTrade AI"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png"><link rel="apple-touch-icon" href="static/icon-192.png">
+<!doctype html><html lang="en" data-broker="upstox"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#321157"><meta name="apple-mobile-web-app-title" content="SwingTrade AI"><meta name="apple-mobile-web-app-status-bar-style" content="default"><meta name="description" content="NSE/BSE swing trading research dashboard powered by Upstox."><link rel="icon" type="image/png" sizes="192x192" href="static/icon-192.png"><link rel="apple-touch-icon" href="static/icon-192.png">
 <title>SwingTrade AI — Upstox</title>
 <style>
 :root {
@@ -210,12 +210,45 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 .broker-settings-heading h2 { margin-top: 8px; }
 .broker-settings-heading button { background: var(--raised); color: var(--text); padding-inline: 10px; }
 .broker-settings-actions { display:flex; flex-wrap:wrap; gap:8px; }
+/* Broker palettes for the SwingTrade layout */
+:root[data-broker="upstox"] {
+  --bg:#f8f5ff; --surface:#fff; --raised:#eee8f8; --input:#fff;
+  --border:#ded2ed; --text:#251433; --muted:#5e4e6e; --accent:#641bb1; --accent-ink:#fff;
+  --broker-header:#321157; --broker-header-muted:#eddefb; --broker-header-action:#e6caff;
+  --broker-hover:#4d1686; --broker-tint:#efe3fc; --broker-tint-hover:#e7d5f9;
+}
+:root[data-broker="angel"] {
+  --bg:#f3f8ff; --surface:#fff; --raised:#e8f0fb; --input:#fff;
+  --border:#cdddf0; --text:#122745; --muted:#405877; --accent:#1157a7; --accent-ink:#fff;
+  --broker-header:#0c3877; --broker-header-muted:#e0edff; --broker-header-action:#ffc28c;
+  --broker-hover:#0e4381; --broker-tint:#e1eeff; --broker-tint-hover:#d7e7fb;
+}
+.site-header { background:var(--broker-header); }
+.site-header .small { color:var(--broker-header-muted); }
+.brand span { color:var(--broker-header-action); }
+.brand-mark { border-color:var(--broker-header-muted); }
+.site-header .connect-link { background:var(--broker-header-action); color:var(--broker-header); }
+.site-header :focus-visible { outline-color:var(--broker-header-action); }
+.broker-settings-button, .install-app { border-color:var(--broker-header-muted); }
+.broker-settings-button:hover:not(:disabled), .install-app:hover:not(:disabled) { background:var(--broker-hover); }
+#health[data-connected="true"]::before { background:var(--broker-header-action); }
+.dashboard-intro { background:var(--broker-tint); border-color:var(--border); }
+button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disabled) { background:var(--broker-hover); }
+.site-header .connect-link:hover { background:var(--broker-header-muted); color:var(--broker-header); }
+.broker-settings::backdrop { background:#19244075; }
+.broker-provider-panel { margin-top:20px; padding-top:16px; border-top:1px solid var(--border); }
+.app-credit { border-top:1px solid var(--border); padding-top:14px; margin-top:20px; color:var(--muted); font-size:.85rem; }
+.app-credit p { margin:0; }
+@media (max-width:700px) {
+  .tab.active { background:var(--broker-tint); color:var(--accent); border-color:var(--border); }
+  .tab.active:hover:not(:disabled) { background:var(--broker-tint-hover); color:var(--accent); }
+}
 </style></head><body>
 <header class="site-header">
   <div class="shell header-inner">
     <div class="identity">
       <img class="brand-mark" src="static/icon-192.png" width="40" height="40" alt="">
-      <div><div class="brand">SwingTrade <span>AI</span></div><div class="small">NSE / BSE · Upstox</div></div>
+      <div><div class="brand">SwingTrade <span>AI</span></div><div class="small" id="broker-brand">NSE / BSE · Upstox</div></div>
     </div>
     <div class="connection">
       <button type="button" class="install-app" id="install-app" hidden>Install app</button>
@@ -347,6 +380,7 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 <div class="cols"><section class="panel"><h2>Technical indicators</h2><label for="technical-timeframe">Completed candles</label><select id="technical-timeframe"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select><p id="technical-date" class="hint"></p><div id="tech" class="rows"></div></section><section class="panel"><h2>Fundamentals</h2><div id="fund" class="rows"></div><p id="fundnote" class="hint"></p><div id="financial-history"></div></section></div>
 <section class="panel"><h2>Technical rationale and news</h2><div id="reasons"></div><div id="news" class="hint"></div><p class="hint">Decision-support only. Not a recommendation from Upstox or a SEBI-registered investment adviser. No trades are placed.</p></section>
 </div>
+<footer class="app-credit" aria-label="Credits"><p>Made by Dhruv · <a href="https://idhruvbajaj.is-a.dev/">idhruvbajaj.is-a.dev</a></p></footer>
 </main>
 <dialog id="broker-settings" class="broker-settings" aria-labelledby="broker-settings-title">
   <div class="broker-settings-heading">
@@ -354,11 +388,11 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
     <form method="dialog"><button type="submit" autofocus>Close</button></form>
   </div>
   <div><label for="market-data-provider">Quotes and candles provider</label>
-    <select id="market-data-provider"><option value="upstox">Upstox</option><option value="angel">Angel One SmartAPI</option></select>
+    <select id="market-data-provider"><option value="upstox">Upstox</option><option value="angel">Angel One</option></select>
   </div>
-  <p class="hint">Upstox supplies company fundamentals and corporate actions.</p>
-  <details class="portfolio-box">
-    <summary>Connect Angel One</summary>
+  <section class="broker-provider-panel" id="angel-settings" hidden aria-labelledby="angel-settings-title">
+    <h3 id="angel-settings-title">Connect Angel One</h3>
+    <p class="hint">Upstox supplies company fundamentals and corporate actions.</p>
     <p id="angel-configuration" class="hint" role="status">Checking SmartAPI configuration…</p>
     <form id="angel-signin" hidden>
       <p class="hint">SwingTrade sends your PIN and current TOTP to Angel One to start a market-data session. It does not store them.</p>
@@ -372,15 +406,17 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
     </form>
     <button id="angel-disconnect" type="button" hidden>Disconnect Angel One</button>
     <p id="angel-status" class="hint" role="status"></p>
-  </details>
-  <h3>Upstox</h3>
+  </section>
+  <section class="broker-provider-panel" id="upstox-settings" aria-labelledby="upstox-settings-title">
+  <h3 id="upstox-settings-title">Upstox</h3>
   <p class="hint">Your Upstox password and OTP are entered on Upstox’s website.</p>
   <div class="broker-settings-actions">
-    <a class="connect-link" href="/auth/upstox/login">Reconnect Upstox</a>
+    <a class="connect-link" id="upstox-settings-connect" href="/auth/upstox/login">Connect Upstox</a>
     <button id="refreshbtn" type="button" onclick="refreshInstruments()">Refresh instruments</button>
   </div>
   <p id="setupmsg" class="hint" role="status"></p>
   <p class="hint">The instrument master uses Upstox’s daily NSE/BSE cash-equity list.</p>
+  </section>
 </dialog>
 <script>
 let chart;
@@ -391,8 +427,11 @@ const mobileLayout = matchMedia('(max-width: 700px)');
 const brokerSettings = document.getElementById('broker-settings');
 const brokerSettingsButton = document.getElementById('open-broker-settings');
 brokerSettingsButton.addEventListener('click', () => brokerSettings.showModal());
-brokerSettings.addEventListener('close', () => brokerSettingsButton.focus());
+let brokerSettingsOpener = brokerSettingsButton;
+brokerSettingsButton.addEventListener('click', () => { brokerSettingsOpener = brokerSettingsButton; });
+brokerSettings.addEventListener('close', () => brokerSettingsOpener.focus());
 
+const primaryConnect = document.getElementById('primary-connect');
 const providerPicker = document.getElementById('market-data-provider');
 const angelSignIn = document.getElementById('angel-signin');
 const angelDisconnect = document.getElementById('angel-disconnect');
@@ -403,8 +442,16 @@ try {
 } catch {}
 
 function candleProviderLabel() {
-  return providerPicker.value === 'angel' ? 'Angel One SmartAPI' : 'Upstox';
+  return providerPicker.value === 'angel' ? 'Angel One' : 'Upstox';
 }
+
+primaryConnect.addEventListener('click', event => {
+  if (providerPicker.value !== 'angel') return;
+  event.preventDefault();
+  brokerSettingsOpener = primaryConnect;
+  brokerSettings.showModal();
+  if (!angelSignIn.hidden) document.getElementById('angel-client-code').focus();
+});
 
 function renderBrokerHealth() {
   const health = document.getElementById('health');
@@ -414,10 +461,22 @@ function renderBrokerHealth() {
   health.dataset.connected = String(Boolean(connected));
   health.textContent = connected ? `${candleProviderLabel()} connected` :
     configured ? `${candleProviderLabel()} disconnected` : `${candleProviderLabel()} setup required`;
-  document.getElementById('primary-connect').textContent = brokerHealth.connected ? 'Reconnect Upstox' : 'Connect Upstox';
+  const label = candleProviderLabel();
+  document.documentElement.dataset.broker = providerPicker.value;
+  document.querySelector('meta[name="theme-color"]').content = angelSelected ? '#0c3877' : '#321157';
+  document.getElementById('broker-brand').textContent = `NSE / BSE · ${label}`;
+  primaryConnect.textContent = angelSelected ? (connected ? 'Manage Angel One' : 'Connect Angel One') :
+    (connected ? 'Reconnect Upstox' : 'Connect Upstox');
+  primaryConnect.href = angelSelected ? '#broker-settings' : '/auth/upstox/login';
+  if (angelSelected) primaryConnect.setAttribute('aria-haspopup', 'dialog');
+  else primaryConnect.removeAttribute('aria-haspopup');
+  document.getElementById('angel-settings').hidden = !angelSelected;
+  document.getElementById('upstox-settings').hidden = angelSelected;
+  document.getElementById('upstox-settings-connect').textContent = brokerHealth.connected ? 'Reconnect Upstox' : 'Connect Upstox';
+  document.getElementById('angel-settings-title').textContent = brokerHealth.angel_connected ? 'Angel One connection' : 'Connect Angel One';
   document.getElementById('angel-configuration').textContent = brokerHealth.angel_connected ? 'Angel One connected.' :
     brokerHealth.angel_configured ? 'Use your Angel One client code and authenticator to connect.' :
-    'SmartAPI needs an ANGEL_ONE_API_KEY in the server environment.';
+    'Angel One needs an ANGEL_ONE_API_KEY in the server environment.';
   angelSignIn.hidden = !brokerHealth.angel_configured || Boolean(brokerHealth.angel_connected);
   angelDisconnect.hidden = !brokerHealth.angel_connected;
 }
@@ -442,6 +501,7 @@ function selectMarketProvider(value) {
   document.getElementById('output').classList.add('hidden');
   for (const id of ['watchlist-results','scanresults','btresult','evidence-results']) document.getElementById(id).replaceChildren();
   for (const id of ['watchlist-status','scanmeta','evidence-status','research-message']) document.getElementById(id).textContent = '';
+  document.dispatchEvent(new Event('swingtrade:provider-change'));
 }
 providerPicker.addEventListener('change', () => selectMarketProvider(providerPicker.value));
 
@@ -469,7 +529,7 @@ angelDisconnect.addEventListener('click', async () => {
     const response = await fetch('/api/angel/session', {method:'DELETE'});
     if (!response.ok) throw new Error('Could not disconnect Angel One. Try again.');
     await refreshBrokerHealth();
-    if (providerPicker.value === 'angel') selectMarketProvider('upstox');
+    selectMarketProvider(providerPicker.value);
     angelStatus.textContent = 'Angel One disconnected.';
   } catch (error) { angelStatus.textContent = error.message; }
   finally { angelDisconnect.disabled = false; }
@@ -854,20 +914,21 @@ async function renderPriceChart(points) {
     const Chart = await chartLibrary;
     if (renderId !== chartRenderId) return;
     canvas.hidden = false;
+    const palette = getComputedStyle(document.documentElement);
     chart = new Chart(canvas, {
       type: 'line',
       data: {
         labels: points.map(point => point.date),
-        datasets: [{label: 'Daily close', data: points.map(point => point.close), borderColor: '#1b6046',
-          backgroundColor: '#1b604618', fill: true, pointRadius: 0, tension: .2}]
+        datasets: [{label: 'Daily close', data: points.map(point => point.close), borderColor: palette.getPropertyValue('--accent').trim(),
+          backgroundColor: palette.getPropertyValue('--broker-tint').trim(), fill: true, pointRadius: 0, tension: .2}]
       },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         interaction: {mode: 'index', intersect: false},
         plugins: {legend: {display: false}},
         scales: {
-          x: {ticks: {color: '#4e5e55', maxRotation: 0, maxTicksLimit: 4}, grid: {display: false}},
-          y: {ticks: {color: '#4e5e55', maxTicksLimit: 5}, grid: {color: '#d7d2c5'}}
+          x: {ticks: {color: palette.getPropertyValue('--muted').trim(), maxRotation: 0, maxTicksLimit: 4}, grid: {display: false}},
+          y: {ticks: {color: palette.getPropertyValue('--muted').trim(), maxTicksLimit: 5}, grid: {color: palette.getPropertyValue('--border').trim()}}
         }
       }
     });
@@ -1040,6 +1101,7 @@ if (isPagesPreview) {
   manifest.rel = 'manifest';
   manifest.href = '/manifest.webmanifest';
   document.head.append(manifest);
+  renderBrokerHealth();
   refreshBrokerHealth();
   if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
 }
