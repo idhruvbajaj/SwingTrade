@@ -11,7 +11,8 @@
   const validSymbol = value => /^[A-Z0-9][A-Z0-9&._-]{0,23}$/.test(value);
   const rupees = value => value == null ? 'Unavailable' : `₹${fmt(value)}`;
   const uid = () => crypto.randomUUID();
-  const strategyNames = Object.fromEntries([...$('strategy').options].map(option => [option.value, option.text]));
+  const strategyNames = {trend_pullback:'High Win-Rate Trend Pullback', trend_following:'Trend Following',
+    support_pullback:'Support-Based Pullback', breakout:'Breakout Trading', combined:'Combined Strategy'};
   const currentTime = value => {
     if (value == null || value === '') return null;
     const date = new Date(/^\d+$/.test(String(value)) ? Number(value) : value);
@@ -318,7 +319,7 @@
 
   const journalStrategy = $('journal-strategy');
   for (const [value, name] of Object.entries(strategyNames)) journalStrategy.add(new Option(name, value));
-  journalStrategy.value = $('strategy').value;
+  journalStrategy.value = researchDefaults.strategy;
   const journalNet = entry => (entry.exit - entry.entry) * entry.qty - entry.costs;
 
   function renderJournal() {

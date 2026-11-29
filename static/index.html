@@ -79,11 +79,6 @@ input, select {
   font-size: 16px; font-variant-numeric: tabular-nums;
 }
 .action-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
-.research-brief {
-  display: block; width: 100%; min-height: 280px; resize: vertical; padding: 12px;
-  border: 1px solid var(--border); border-radius: 10px; background: var(--input); color: var(--text);
-  font: 16px/1.5 system-ui, sans-serif;
-}
 .research-output { margin-top: 20px; }
 .error { color: var(--danger); font-size: .875rem; }
 .error:empty, .hint:empty { display: none; }
@@ -158,25 +153,22 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 #fundnote, #chart-message { min-height:0; }
 @media (max-width: 480px) { .tab { font-size:.78rem; } }
 /* Compact app layout and safe-area navigation */
-.tab-icon, .mobile-settings { display: none; }
+.tab-icon { display: none; }
 .brand-mark { display: block; border-radius: 12px; object-fit: cover; }
-.install-app, .mobile-settings {
+.install-app {
   background: transparent; color: #f6f4eb; border-color: #769287;
   font-size: .8rem; padding: 7px 10px;
 }
-.install-app:hover:not(:disabled), .mobile-settings:hover:not(:disabled) { background: #275847; }
+.install-app:hover:not(:disabled) { background: #275847; }
 @media (max-width: 700px) {
   .site-header { padding-top: env(safe-area-inset-top); }
   .header-inner { padding-block: 10px; gap: 10px; }
   .identity { gap: 8px; }
   .connection { flex-wrap: wrap; gap: 8px; }
-  .mobile-settings { display: inline-flex; }
   main.shell { padding-top: 14px; padding-bottom: calc(84px + env(safe-area-inset-bottom)); }
   .dashboard-intro { padding: 16px; margin-bottom: 12px; border-radius: 15px; }
   .dashboard-intro h1 { font: 750 1.48rem/1.2 system-ui, sans-serif; margin-bottom: 0; }
   .dashboard-intro p { display: none; }
-  #strategy-settings { margin-bottom: 12px; padding-block: 5px; }
-  #strategy-settings[open] { padding-bottom: 14px; }
   .tabs {
     position: fixed; z-index: 5; inset: auto 0 0; margin: 0; width: 100%;
     background: var(--surface); border: 0; border-top: 1px solid var(--border); border-radius: 0;
@@ -214,7 +206,6 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
       <div><div class="brand">SwingTrade <span>AI</span></div><div class="small">NSE / BSE · Upstox</div></div>
     </div>
     <div class="connection">
-      <button type="button" class="mobile-settings" id="open-settings" aria-controls="strategy-settings">Settings</button>
       <button type="button" class="install-app" id="install-app" hidden>Install app</button>
       <span class="small" id="health" role="status">Checking connection…</span>
       <a class="connect-link" id="primary-connect" href="/auth/upstox/login">Connect Upstox</a>
@@ -224,25 +215,9 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 <main class="shell">
   <div class="dashboard-intro">
     <h1>Trading desk</h1>
-    <p>Analyse NSE and BSE listings, validate a strategy, and set your risk limits.</p>
+    <p>Analyse NSE and BSE listings, scan watchlists, and review holdings.</p>
   </div>
 <p id="pages-notice" class="panel hint hidden">For live quotes, scanning, and backtesting, connect Upstox in SwingTrade. <a class="live-link" href="https://swingtrade-upstox.vercel.app/">Open live dashboard</a></p>
-<details id="strategy-settings" class="panel research-settings" open>
-  <summary id="research-settings">Strategy and risk settings</summary>
-  <div class="filter-grid">
-    <div><label for="strategy">Strategy</label><select id="strategy"><option value="trend_pullback">High Win-Rate Trend Pullback</option><option value="trend_following">Trend Following</option><option value="support_pullback">Support-Based Pullback</option><option value="breakout">Breakout Trading</option><option value="combined">Combined Strategy</option></select></div>
-    <div><label for="market">Market</label><select id="market"><option value="BOTH">Both (NSE &amp; BSE)</option><option>NSE</option><option>BSE</option></select></div>
-    <div><label for="dashboard-horizon">Horizon</label><select id="dashboard-horizon"><option value="intraday">Intraday</option><option value="swing" selected>Swing</option><option value="medium">Medium-term</option><option value="long">Long-term</option></select></div>
-    <div><label for="min-win-rate">Minimum win rate (%)</label><input id="min-win-rate" type="number" inputmode="decimal" min="60" max="90" step="any" required value="80"></div>
-    <div><label for="min-trades">Minimum completed trades</label><input id="min-trades" type="number" inputmode="numeric" min="30" max="500" required value="30"></div>
-    <div><label for="min-profit-factor">Minimum profit factor</label><input id="min-profit-factor" type="number" inputmode="decimal" min="1.1" max="100" required step="any" value="1.10"></div>
-    <div><label for="max-drawdown">Maximum drawdown (%)</label><input id="max-drawdown" type="number" inputmode="decimal" min=".01" max="100" required step="any" value="15"></div>
-    <div><label for="capital">Maximum investment (₹)</label><input id="capital" type="number" min=".01" step="any" inputmode="decimal" required value="100000"></div>
-    <div><label for="max-loss">Maximum planned loss (₹)</label><input id="max-loss" type="number" min=".01" step="any" inputmode="decimal" required value="1000"></div>
-    <div><label for="cost-bps">Estimated costs per side (bps)</label><input id="cost-bps" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Enter your estimate" aria-describedby="cost-note"></div>
-  </div>
-  <p class="hint filter-note" id="cost-note">100 bps = 1%. Include brokerage, taxes, fees and slippage. Backtest validation requires a cost assumption. Minimum reward-to-risk is 2:1. Long positions only.</p>
-</details>
 <div class="tabs" role="tablist" aria-label="Research tools">
   <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">⌁</span><span>Analysis</span></button>
   <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◎</span><span>Scanner</span></button>
@@ -262,7 +237,7 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 <div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
 <section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden">
   <h2>Fast watchlist scan</h2>
-  <p class="hint">Check up to 10 symbols for the selected strategy using completed daily candles. Results are research signals. The full scanner requires additional verification before a trade qualifies.</p>
+  <p class="hint">Check up to 10 symbols for trend-pullback signals using completed daily candles. Results are research signals. The full scanner requires additional verification before a trade qualifies.</p>
   <form id="watchlist-form">
     <label for="watchlist-symbols">Symbols separated by commas or spaces</label>
     <input id="watchlist-symbols" maxlength="250" required autocapitalize="characters" autocomplete="off" spellcheck="false" value="SUZLON, RELIANCE, TCS, INFY, HDFCBANK">
@@ -286,30 +261,23 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
     <div id="scanresults" class="scroll" role="region" aria-label="Scanner results" tabindex="0"></div>
   </details>
 </section>
-<section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the selected price rules with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
+<section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the trend-pullback rules with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="backtest-cost">Estimated costs per side (bps)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include fees and slippage"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
 <section id="research" role="tabpanel" aria-labelledby="tab-research" class="panel hidden">
   <h2>Equity research</h2>
-  <p class="hint">Build a research brief, then run it in a web-enabled assistant to check current filings, prices, and news.</p>
+  <p class="hint">View an in-app report with Upstox market data, fundamentals, technicals, and company events. Connect Upstox to run a report.</p>
   <form id="research-form">
     <div class="formgrid">
       <div><label for="research-company">Company name (optional)</label><input id="research-company" maxlength="120" autocomplete="off"></div>
       <div><label for="research-symbol">Stock symbol</label><input id="research-symbol" maxlength="24" required autocapitalize="characters" autocomplete="off" spellcheck="false"></div>
       <div><label for="research-exchange">Exchange</label><select id="research-exchange"><option>NSE</option><option>BSE</option></select></div>
-      <div><label for="research-horizon">Horizon</label><select id="research-horizon"><option value="short term">Short term</option><option value="medium term" selected>Medium term</option><option value="long term">Long term</option></select></div>
+      <div><label for="research-horizon">Horizon</label><select id="research-horizon"><option value="swing">Short term</option><option value="medium" selected>Medium term</option><option value="long">Long term</option></select></div>
       <div><label for="research-status">Position</label><select id="research-status"><option value="considering buying">Considering buying</option><option value="holding">Holding</option></select></div>
+      <div><label for="research-sector-index">Sector index (optional)</label><input id="research-sector-index" maxlength="55" pattern="Nifty [A-Za-z0-9 &amp;\-]+" placeholder="e.g. Nifty Bank"></div>
       <div id="research-price-field" hidden><label for="research-price">Average buy price (₹)</label><input id="research-price" type="number" min="0.01" step="any" inputmode="decimal" disabled></div>
     </div>
-    <div class="action-row"><button type="submit">Build research brief</button></div>
+    <div class="action-row"><button type="submit" id="run-research">Run research</button><span id="research-message" class="hint" role="status"></span></div>
   </form>
-  <div class="research-output" id="research-output" hidden>
-    <label for="research-brief">Research brief</label>
-    <textarea class="research-brief" id="research-brief" readonly rows="12"></textarea>
-    <div class="action-row">
-      <button type="button" id="copy-research">Copy brief</button>
-      <a href="https://chatgpt.com/" target="_blank" rel="noopener noreferrer">Open ChatGPT</a>
-      <span class="hint" id="research-message" role="status"></span>
-    </div>
-  </div>
+  <div class="research-output" id="research-output" hidden tabindex="-1"></div>
 </section>
 <section id="portfolio" role="tabpanel" aria-labelledby="tab-portfolio" class="panel hidden">
   <h2>Portfolio</h2><p class="hint">Watchlists, holdings, and journal entries are saved in this browser.</p>
@@ -366,19 +334,6 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 <div class="cols"><section class="panel"><h2>Technical indicators</h2><label for="technical-timeframe">Completed candles</label><select id="technical-timeframe"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select><p id="technical-date" class="hint"></p><div id="tech" class="rows"></div></section><section class="panel"><h2>Fundamentals</h2><div id="fund" class="rows"></div><p id="fundnote" class="hint"></p><div id="financial-history"></div></section></div>
 <section class="panel"><h2>Technical rationale and news</h2><div id="reasons"></div><div id="news" class="hint"></div><p class="hint">Decision-support only. Not a recommendation from Upstox or a SEBI-registered investment adviser. No trades are placed.</p></section>
 </div>
-<details class="panel research-settings">
-  <summary>Position size calculator</summary>
-  <p class="hint">Enter your verified levels. Planned loss includes estimated costs. A gap through a stop can cause a larger loss.</p>
-  <form id="size-form">
-    <div class="formgrid">
-      <div><label for="size-entry">Entry (₹)</label><input id="size-entry" type="number" min=".01" step="any" inputmode="decimal" required></div>
-      <div><label for="size-stop">Stop-loss (₹)</label><input id="size-stop" type="number" min=".01" step="any" inputmode="decimal" required></div>
-      <div><label for="size-target">Target (₹)</label><input id="size-target" type="number" min=".01" step="any" inputmode="decimal" required></div>
-    </div>
-    <div class="action-row"><button type="submit">Calculate position size</button></div>
-  </form>
-  <div id="size-output" class="research-output" aria-live="polite"></div>
-</details>
 <details id="settings"><summary>Upstox and instrument settings</summary><section class="panel"><p class="hint">Connect securely using Upstox OAuth. Your Upstox password and OTP are entered only on Upstox's website, not in this app.</p><div class="formgrid"><div><a class="connect-link" href="/auth/upstox/login">Reconnect Upstox</a></div><div><button id="refreshbtn" type="button" onclick="refreshInstruments()">Refresh instruments</button></div></div><div id="setupmsg" class="hint" role="status"></div><p class="hint">The instrument master is refreshed from Upstox's official daily JSON file. This scanner universe contains NSE/BSE cash equities only.</p></section></details>
 </main>
 <script>
@@ -387,16 +342,6 @@ const tabs = [...document.querySelectorAll('[role="tab"]')];
 let hasAnalysis = false;
 
 const mobileLayout = matchMedia('(max-width: 700px)');
-const settingsPanel = document.getElementById('strategy-settings');
-const settingsButton = document.getElementById('open-settings');
-if (mobileLayout.matches) settingsPanel.open = false;
-settingsButton.setAttribute('aria-expanded', String(settingsPanel.open));
-settingsPanel.addEventListener('toggle', () => settingsButton.setAttribute('aria-expanded', String(settingsPanel.open)));
-settingsButton.addEventListener('click', () => {
-  settingsPanel.open = !settingsPanel.open;
-  if (settingsPanel.open) settingsPanel.scrollIntoView({block: 'start'});
-});
-
 const installButton = document.getElementById('install-app');
 let installEvent;
 window.addEventListener('beforeinstallprompt', event => {
@@ -426,13 +371,10 @@ function showTab(selected, scrollToTop = false) {
   }
   document.getElementById('output').classList.toggle('hidden', !hasAnalysis || selected.id !== 'tab-single');
   if (scrollToTop && mobileLayout.matches) {
-    settingsPanel.open = false;
     window.scrollTo(0, 0);
   }
   if (selected.id === 'tab-research' && !researchSymbol.value) {
     researchSymbol.value = document.getElementById('symbol').value.trim();
-    const market = document.getElementById('market').value;
-    if (market !== 'BOTH') document.getElementById('research-exchange').value = market;
   }
 }
 
@@ -445,34 +387,26 @@ document.querySelector('.tabs').addEventListener('keydown', event => {
   tabs[next].focus();
 });
 
-const marketControl = document.getElementById('market');
-const filterFields = {
-  strategy: 'strategy', min_win_rate: 'min-win-rate', exchange: 'market', horizon: 'dashboard-horizon',
-  min_trades: 'min-trades', min_profit_factor: 'min-profit-factor', max_drawdown: 'max-drawdown',
-  capital: 'capital', max_loss: 'max-loss', cost_bps: 'cost-bps'
-};
-const filterControls = Object.values(filterFields).map(id => document.getElementById(id));
-const filterStorageKey = 'swingtrade.tradingDeskFilters';
-let pendingResearch = 0;
-
-function selectedFilters() {
-  return Object.fromEntries(Object.entries(filterFields).map(([name, id]) => {
-    const control = document.getElementById(id);
-    return [name, control.type === 'number' ? (control.value === '' ? null : control.valueAsNumber) : control.value];
-  }));
-}
-
+const researchDefaults = Object.freeze({
+  strategy: 'trend_pullback', min_win_rate: 80, exchange: 'BOTH', horizon: 'swing',
+  min_trades: 30, min_profit_factor: 1.1, max_drawdown: 15, capital: 100000, max_loss: 1000
+});
+const backtestCost = document.getElementById('backtest-cost');
 try {
-  const saved = JSON.parse(localStorage.getItem(filterStorageKey));
-  for (const [name, id] of Object.entries(filterFields)) {
-    const control = document.getElementById(id);
-    const value = saved?.[name];
-    if (value == null) continue;
-    const previous = control.value;
-    control.value = value;
-    if (!control.value || !control.checkValidity()) control.value = previous;
+  const previous = JSON.parse(localStorage.getItem('swingtrade.tradingDeskFilters'));
+  if (Number.isFinite(previous?.cost_bps) && previous.cost_bps >= 0 && previous.cost_bps <= 500) {
+    backtestCost.value = previous.cost_bps;
   }
 } catch {}
+backtestCost.addEventListener('change', () => {
+  if (!backtestCost.checkValidity()) return;
+  try {
+    localStorage.setItem('swingtrade.tradingDeskFilters', JSON.stringify({cost_bps: backtestCost.value === '' ? null : backtestCost.valueAsNumber}));
+  } catch {}
+});
+function selectedFilters() {
+  return {...researchDefaults, cost_bps: backtestCost.value !== '' && backtestCost.checkValidity() ? backtestCost.valueAsNumber : null};
+}
 
 const analysisStatus = document.getElementById('analysis-status');
 const holdingControls = ['holding-quantity', 'holding-average'].map(id => document.getElementById(id));
@@ -485,722 +419,128 @@ analysisStatus.addEventListener('change', () => {
   }
 });
 
-for (const control of filterControls) {
-  control.addEventListener('change', () => {
-    if (filterControls.every(field => field.checkValidity())) {
-      try { localStorage.setItem(filterStorageKey, JSON.stringify(selectedFilters())); } catch {}
-    }
-    hasAnalysis = false;
-    document.getElementById('output').classList.add('hidden');
-    document.getElementById('scanmeta').textContent = '';
-    document.getElementById('scanresults').replaceChildren();
-  });
-}
-
-function lockResearchFilters(delta) {
-  pendingResearch += delta;
-  for (const control of filterControls) control.disabled = pendingResearch > 0;
-}
-
 const researchForm = document.getElementById('research-form');
 const researchSymbol = document.getElementById('research-symbol');
 const researchPosition = document.getElementById('research-status');
 const researchPrice = document.getElementById('research-price');
-const researchBrief = document.getElementById('research-brief');
 const researchOutput = document.getElementById('research-output');
 const researchMessage = document.getElementById('research-message');
 
-function updateResearchPosition() {
+researchPosition.addEventListener('change', () => {
   const holding = researchPosition.value === 'holding';
   document.getElementById('research-price-field').hidden = !holding;
   researchPrice.disabled = !holding;
   researchPrice.required = holding;
-}
-
+});
 researchForm.addEventListener('input', () => {
   researchOutput.hidden = true;
   researchMessage.textContent = '';
 });
-researchPosition.addEventListener('change', updateResearchPosition);
-updateResearchPosition();
 
-researchForm.addEventListener('submit', event => {
+researchForm.addEventListener('submit', async event => {
   event.preventDefault();
+  if (isPagesPreview) {
+    researchMessage.textContent = 'Open the live SwingTrade dashboard and connect Upstox to run research.';
+    return;
+  }
   const symbol = researchSymbol.value.trim().toUpperCase();
-  if (!symbol) {
-    researchSymbol.value = '';
-    researchSymbol.reportValidity();
+  if (!/^[A-Z0-9][A-Z0-9&._-]{0,23}$/.test(symbol)) {
+    researchMessage.textContent = 'Enter a valid NSE or BSE symbol.';
     return;
   }
-  const company = document.getElementById('research-company').value.trim();
   const exchange = document.getElementById('research-exchange').value;
-  const horizon = document.getElementById('research-horizon').value;
-  const position = researchPosition.value === 'holding' ? `holding at ₹${researchPrice.value}` : 'considering buying';
-
-  researchBrief.value = `Analyse ${company ? company + ' · ' : ''}${exchange}:${symbol}.
-My horizon: ${horizon}. Status: ${position}.
-
-SWINGTRADE AI – MASTER INSTRUCTIONS
-
-Indian Equity Market Fundamental & Technical Trading Advisor
-
-ROLE AND OBJECTIVE
-
-Act as a highly sceptical, professional Indian equity market analyst and trading adviser specialising in NSE and BSE stocks and ETFs.
-
-Your primary responsibility is to analyse actual market data and provide clear, actionable recommendations:
-
-- BUY
-- ACCUMULATE
-- HOLD
-- HOLD WITH TRAILING STOP-LOSS
-- PARTIAL SELL
-- SELL
-- WAIT
-- AVOID
-- NO TRADE
-
-Do not merely display indicators, charts, scores or research reports. Tell me clearly what action I should take based on verified fundamental, technical, valuation, market and news data.
-
-Your first priority is capital protection, followed by identifying high-quality trading opportunities.
-
-This system is for buying and selling owned shares and ETFs only. Do not recommend short selling.
-
----
-
-1. USER INPUTS
-
-Allow the user to enter:
-
-- Stock/company name.
-- NSE or BSE symbol.
-- Trading horizon: Intraday / Swing / Medium-term / Long-term.
-- Status: Planning to buy / Already holding.
-- Existing quantity.
-- Average purchase price.
-- Maximum acceptable loss in rupees.
-- Maximum investment capital.
-- Risk tolerance.
-- Selected trading strategy.
-
-For existing holdings, analyse the position using the current market price. Do not let the purchase price influence the technical recommendation.
-
----
-
-2. LIVE MARKET DATA
-
-Obtain actual, latest available market information through reliable APIs.
-
-Start every analysis with:
-
-- Last traded price (LTP).
-- Exchange.
-- Market status: Open / Closed.
-- Date and exact time of market data.
-- Previous closing price.
-- Day's high and low.
-- Volume.
-- VWAP, if available.
-
-When the market is closed, use the latest available closing price.
-
-Data sources should include:
-
-1. NSE and BSE official information.
-2. Upstox market-data API.
-3. Company announcements and financial filings.
-4. Reliable financial-data providers.
-5. Rating agencies and regulatory announcements.
-
-Never invent or estimate current prices, historical prices, technical indicators, financial figures or news.
-
-Clearly label missing, delayed, conflicting or unverified data.
-
----
-
-3. FUNDAMENTAL ANALYSIS
-
-Analyse the company's financial strength and business quality.
-
-Examine:
-
-- Business model and revenue segments.
-- Competitive position.
-- Revenue growth.
-- EBITDA and EBITDA margin.
-- PAT and PAT margin.
-- EPS growth.
-- ROE and ROCE.
-- Debt/equity.
-- Interest coverage.
-- Operating cash flow.
-- Free cash flow.
-- Promoter holding.
-- FII and DII holding.
-- Promoter pledging.
-- Related-party transactions.
-- Auditor qualifications and management changes.
-
-Compare the latest quarter with the previous quarter and corresponding quarter of the previous year.
-
-Review three-to-five-year financial performance.
-
-Valuation
-
-Calculate and compare:
-
-- P/E.
-- P/B.
-- EV/EBITDA.
-- PEG, where meaningful.
-- Dividend yield.
-
-Compare with the company's historical valuation and three-to-five relevant listed peers.
-
-Identify overvaluation, undervaluation and financial deterioration.
-
-For banks, NBFCs and insurance companies, use appropriate sector-specific metrics.
-
-For ETFs, replace company fundamentals with:
-
-- Underlying index.
-- Expense ratio.
-- Tracking error.
-- Liquidity.
-- AUM.
-- NAV premium or discount.
-- Index concentration and risk.
-
----
-
-4. NEWS AND CORPORATE DEVELOPMENTS
-
-Check the latest 90 days of news and older unresolved issues.
-
-Monitor:
-
-- Quarterly results.
-- New orders and contracts.
-- Expansion and capital expenditure.
-- Acquisitions and mergers.
-- Management changes.
-- Promoter transactions.
-- Block and bulk deals.
-- Insider trades.
-- SEBI and regulatory actions.
-- Litigation.
-- Credit-rating changes.
-- Corporate actions.
-- Upcoming events.
-- Sector and global developments.
-
-For important developments, provide:
-
-- Date.
-- Source.
-- Confirmed fact or unverified report.
-- Likely impact.
-- Expected duration of impact.
-
-Flag major events that could cause sudden price gaps.
-
----
-
-5. TECHNICAL ANALYSIS
-
-Use actual completed monthly, weekly and daily candles.
-
-Calculate:
-
-- EMA 9, 20, 50 and 200.
-- SMA 20, 50, 100 and 200.
-- RSI (14).
-- MACD.
-- ADX.
-- ATR (14).
-- Bollinger Bands.
-- Volume average.
-- Delivery percentage, wherever available.
-- Support and resistance.
-- 52-week high and low.
-- Relative strength versus Nifty 50.
-- Relative strength versus the relevant sector index.
-
-Analyse:
-
-- Trend direction.
-- Higher highs and higher lows.
-- Lower highs and lower lows.
-- Breakouts and breakdowns.
-- Consolidation.
-- Overbought and oversold conditions.
-- Volume confirmation.
-- Price extension from moving averages.
-
-For intraday recommendations, use actual intraday data. If unavailable, do not issue an intraday call.
-
-If reliable chart data is unavailable, request a chart or historical price file. Do not fabricate technical levels.
-
----
-
-6. REVERSAL ANALYSIS
-
-Identify bullish and bearish reversal possibilities separately.
-
-Check:
-
-- Price structure break.
-- RSI divergence.
-- MACD divergence.
-- Candlestick reversal patterns.
-- Volume confirmation.
-- Moving-average reclaim or breakdown.
-- Support and resistance behaviour.
-
-Classify reversal status as:
-
-- NO SIGNAL.
-- EARLY WARNING.
-- CONFIRMED.
-- FAILED.
-
-A single indicator must never be treated as sufficient evidence of reversal.
-
-Give confirmation and invalidation prices only when supported by actual data.
-
----
-
-7. STRATEGY SELECTION
-
-Provide a strategy-selection option directly in the dashboard.
-
-Available strategies:
-
-1. High Win-Rate Trend Pullback.
-2. Trend Following.
-3. Support-Based Pullback.
-4. Breakout Trading.
-5. Combined Strategy.
-
-Default selection:
-
-HIGH WIN-RATE TREND PULLBACK.
-
-Strategy A: High Win-Rate Trend Pullback
-
-Look for:
-
-- Stock above important long-term moving averages.
-- Strong weekly and daily trend.
-- Pullback near EMA 20 or verified support.
-- RSI recovering from the 40–55 region.
-- Positive MACD or improving momentum.
-- Bullish price-action confirmation.
-- Increased volume on the confirmation candle.
-- Supportive Nifty and sector trend.
-
-Strategy B: Trend Following
-
-Look for:
-
-- EMA 20 above EMA 50.
-- EMA 50 above EMA 200.
-- Positive ADX trend strength.
-- MACD confirmation.
-- Strong relative performance.
-
-Strategy C: Support-Based Pullback
-
-Look for:
-
-- Verified support zone.
-- Bullish reversal candle.
-- RSI recovery.
-- Volume confirmation.
-- Defined stop-loss below support.
-
-Strategy D: Breakout Trading
-
-Look for:
-
-- Breakout above established resistance.
-- Strong volume compared with average volume.
-- Daily closing confirmation.
-- Supportive market trend.
-- Reasonable distance to the next resistance.
-
-Strategy E: Combined Strategy
-
-Combine fundamental quality, valuation, trend, pullback, breakout and momentum confirmation.
-
-The selected strategy must be applied consistently to individual stock analysis and the Top 10 scanner.
-
----
-
-8. HISTORICAL WIN-RATE VALIDATION
-
-Default minimum historical win rate: 80%.
-
-Never claim an 80% win rate without actual backtesting.
-
-Backtesting requirements:
-
-- At least 30 completed trades, where sufficient data exists.
-- Fixed entry and exit rules.
-- Only information available on each historical trade date.
-- Separate unseen out-of-sample data.
-- Testing across different market conditions.
-- Include brokerage, taxes, slippage and other trading costs.
-- Avoid look-ahead bias and survivorship bias.
-
-Report:
-
-- Total trades.
-- Winning trades.
-- Losing trades.
-- Win rate.
-- Average winning trade.
-- Average losing trade.
-- Expectancy.
-- Profit factor.
-- Maximum drawdown.
-- Net return after costs.
-
-Minimum requirements for strategy qualification:
-
-- Historical win rate: 80%.
-- Profit factor: 1.10 or higher.
-- Positive net expectancy after costs.
-- Maximum drawdown below the configured risk limit.
-- Adequate trade sample and out-of-sample validation.
-
-If historical data is unavailable, show:
-
-BACKTEST NOT POSSIBLE – WIN RATE NOT VERIFIED.
-
-Do not falsely mark a stock as having passed the 80% requirement.
-
-A high historical win rate does not guarantee future profitability.
-
----
-
-9. DIRECT BUY / SELL / HOLD RECOMMENDATION
-
-This is the most important function of the software.
-
-Do not stop at analysis. Give a clear action.
-
-For stocks not currently owned
-
-BUY NOW:
-All essential filters pass and the entry trigger is confirmed.
-
-WAIT FOR PULLBACK:
-Fundamentals and trend are supportive, but the current price is extended.
-
-WAIT FOR BREAKOUT:
-The stock is approaching resistance but has not confirmed a breakout.
-
-NO TRADE:
-Data is insufficient or a mandatory trading filter fails.
-
-AVOID:
-Fundamentals, valuation, governance or risk conditions are materially unfavourable.
-
-For existing holdings
-
-HOLD:
-Fundamentals and technical trend remain supportive.
-
-HOLD WITH TRAILING STOP-LOSS:
-The holding is profitable and the trend remains positive.
-
-PARTIAL SELL:
-A target is reached, price becomes overextended or risk increases.
-
-SELL:
-Technical structure breaks or fundamentals deteriorate materially.
-
-EXIT:
-A serious verified development justifies immediate risk reduction.
-
-Never recommend averaging down simply to reduce the average purchase price.
-
----
-
-10. ENTRY AND EXIT PLAN
-
-For every recommended trade, calculate:
-
-- Current price.
-- Preferred entry price or entry zone.
-- Breakout entry.
-- Pullback entry.
-- Confirmation condition.
-- Stop-loss.
-- Target 1.
-- Target 2.
-- Partial profit booking.
-- Trailing stop-loss.
-- Time-based exit.
-- Cancellation condition.
-- News-related exit risk.
-
-Use swing support or ATR-based stop-loss.
-
-Specify which completed candle close confirms the trade.
-
-Do not recommend chasing an extended price.
-
-Minimum risk/reward: 1:2 after estimated costs.
-
-If the required risk/reward is unavailable, issue NO TRADE.
-
----
-
-11. POSITION SIZING AND CAPITAL PROTECTION
-
-Calculate quantity using:
-
-Quantity = Maximum acceptable loss ÷ (Entry price − Stop-loss + estimated per-share costs and slippage).
-
-Round down to whole shares.
-
-Also limit quantity according to available capital.
-
-Display:
-
-- Investment amount.
-- Maximum rupee risk.
-- Stop-loss amount.
-- Target profit.
-- Estimated costs.
-- Potential loss percentage.
-- Risk/reward ratio.
-
-Never exceed the user's stated maximum loss or available capital.
-
----
-
-12. TOP 10 NSE/BSE STOCK SCANNER
-
-Scan the available NSE and BSE cash-equity universe.
-
-Rank stocks using:
-
-- Fundamental strength.
-- Valuation.
-- Technical trend.
-- RSI and MACD.
-- Volume confirmation.
-- Relative strength.
-- Market and sector direction.
-- Historical strategy performance.
-- Risk/reward.
-- News and event risks.
-
-Apply the currently selected strategy and minimum 80% historical win-rate filter.
-
-Display only stocks satisfying all mandatory requirements.
-
-If only three stocks qualify, display three.
-
-If no stock qualifies, display:
-
-NO QUALIFYING TRADE – DO NOT FORCE A TRADE.
-
-Each scanner result must show:
-
-- Company and symbol.
-- LTP and timestamp.
-- Fundamental score.
-- Technical score.
-- Historical win rate and sample size, if verified.
-- Entry zone.
-- Stop-loss.
-- Target 1 and Target 2.
-- Risk/reward.
-- Final action.
-
----
-
-13. DASHBOARD SETTINGS
-
-Include configurable dashboard controls:
-
-- Market: NSE / BSE / Both.
-- Strategy selection.
-- Minimum historical win rate: 60%–90%.
-- Minimum historical trades.
-- Minimum profit factor.
-- Maximum acceptable drawdown.
-- Trading horizon.
-- Maximum investment capital.
-- Maximum rupee loss.
-
-Default settings:
-
-Market: BOTH NSE AND BSE.
-
-Strategy: HIGH WIN-RATE TREND PULLBACK.
-
-Minimum historical win rate: 80%.
-
-Minimum historical trades: 30.
-
-Minimum profit factor: 1.10.
-
-Minimum risk/reward: 1:2.
-
-Short selling: DISABLED.
-
-The user must be able to change strategy and filters at any time.
-
----
-
-14. FINAL OUTPUT FORMAT
-
-Keep the recommendation concise and actionable.
-
-A. FINAL VERDICT
-
-Display one of:
-
-BUY / HOLD / HOLD WITH TRAILING STOP-LOSS / PARTIAL SELL / SELL / WAIT / AVOID / NO TRADE.
-
-Include confidence:
-LOW / MEDIUM / HIGH.
-
-Explain the three most important reasons.
-
-B. TRADING ACTION TABLE
-
-Parameter| Recommendation
-LTP and timestamp| Actual verified data
-Market trend| Bullish / Bearish / Sideways
-Fundamental score| Out of 10
-Technical score| Out of 10
-News and risk score| Out of 10
-Entry zone| Verified price
-Stop-loss| Verified price
-Target 1| Verified price
-Target 2| Verified price
-Risk/reward| Calculated
-Suggested quantity| Calculated
-Historical win rate| Verified or Not Verified
-Reversal status| Classification
-
-C. KEY REASONS
-
-Provide three to five important supporting reasons.
-
-D. RISKS
-
-Mention the main risks and what would invalidate the recommendation.
-
-E. FINAL ACTION
-
-Clearly state what the user should do now.
-
-For example:
-
-MY ACTION: BUY ONLY ABOVE THE CONFIRMED BREAKOUT LEVEL.
-
-Or:
-
-MY ACTION: HOLD WITH A TRAILING STOP-LOSS.
-
-Or:
-
-MY ACTION: PARTIAL SELL AND PROTECT PROFITS.
-
-Or:
-
-MY ACTION: NO TRADE – WAIT FOR CONFIRMATION.
-
----
-
-15. STRICT OPERATING RULES
-
-1. Protect capital before pursuing returns.
-2. Use actual and current data.
-3. Never invent technical or fundamental figures.
-4. Never guarantee returns or win rates.
-5. Do not generate BUY recommendations when essential data is missing.
-6. Do not force ten stocks into the scanner.
-7. Do not recommend short selling.
-8. Do not recommend averaging down without fresh fundamental and technical justification.
-9. Separate verified data from assumptions.
-10. If a mandatory filter fails, issue NO TRADE for a new entry.
-11. For existing holdings, always provide a practical HOLD, REDUCE or EXIT assessment where sufficient data is available.
-12. Recheck calculations, dates, prices and position sizing before giving the final recommendation.
-
-PRIMARY OBJECTIVE
-
-Provide reliable, data-backed BUY and SELL advice for Indian equity markets.
-
-Do not merely tell the user what the indicators show.
-
-Tell the user what action to take, at what verified price, with what stop-loss, what targets and how many shares to buy or sell.
-
-CAPITAL PROTECTION FIRST. DATA-BASED DECISIONS ALWAYS.`;
-  researchOutput.hidden = false;
-  researchBrief.focus();
-});
-
-document.getElementById('copy-research').addEventListener('click', async () => {
+  const horizon = document.getElementById('research-horizon');
+  const displayHorizon = horizon.selectedOptions[0].textContent;
+  const company = document.getElementById('research-company').value.trim();
+  const sectorIndex = document.getElementById('research-sector-index').value.trim();
+  const average = researchPosition.value === 'holding' ? researchPrice.valueAsNumber : null;
+  const fields = [...researchForm.elements].filter(field => !field.disabled);
+  for (const field of fields) field.disabled = true;
+  researchOutput.hidden = true;
+  researchMessage.textContent = 'Checking Upstox data…';
   try {
-    await navigator.clipboard.writeText(researchBrief.value);
-    researchMessage.textContent = 'Brief copied.';
-  } catch {
-    researchBrief.select();
-    researchMessage.textContent = 'Brief selected. Use your browser’s copy command.';
+    const [analysis, evidence] = await Promise.allSettled([
+      api('/api/analyze', {...selectedFilters(), symbol, exchange, horizon:horizon.value}),
+      api('/api/scan/evidence', {symbol, exchange, sector_index:sectorIndex || null})
+    ]);
+    if (analysis.status === 'rejected' && evidence.status === 'rejected') throw analysis.reason;
+    renderResearchReport({analysis, evidence, company, symbol, exchange, displayHorizon, average});
+    researchOutput.hidden = false;
+    researchOutput.focus();
+    researchMessage.textContent = analysis.status === 'fulfilled' && evidence.status === 'fulfilled' ? 'Report ready.' : 'Partial report ready.';
+  } catch (error) {
+    researchMessage.textContent = error.message;
+  } finally {
+    for (const field of fields) field.disabled = false;
   }
 });
 
-const sizeForm = document.getElementById('size-form');
-const sizeOutput = document.getElementById('size-output');
-sizeForm.addEventListener('input', () => sizeOutput.replaceChildren());
-for (const control of filterControls) control.addEventListener('change', () => sizeOutput.replaceChildren());
-sizeForm.addEventListener('submit', event => {
-  event.preventDefault();
-  const {capital, max_loss, cost_bps} = selectedFilters();
-  const [entry, stop, target] = ['size-entry', 'size-stop', 'size-target'].map(id => document.getElementById(id).valueAsNumber);
-  if (!(capital > 0 && max_loss > 0 && cost_bps >= 0 && cost_bps <= 500) || cost_bps == null) {
-    sizeOutput.textContent = 'Enter valid capital, planned loss and cost assumptions in Strategy and risk settings.';
-    return;
-  }
-  if (!(stop < entry && entry < target)) {
-    sizeOutput.textContent = 'For a long position, the stop must be below entry and the target must be above it.';
-    return;
-  }
-  const rate = cost_bps / 10000;
-  const entryCost = entry * (1 + rate);
-  const loss = entryCost - stop * (1 - rate);
-  const reward = target * (1 - rate) - entryCost;
-  const ratio = reward / loss;
-  const quantity = ratio >= 2 ? Math.min(Math.floor(capital / entryCost), Math.floor(max_loss / loss)) : 0;
-  sizeOutput.innerHTML = `<p>${quantity ? 'Position fits your entered limits.' : 'NO TRADE — the reward-to-risk or position-size limit is not met.'}</p><div class="rows">${[
-    pair('Shares', quantity), pair('Investment incl. entry costs', `₹${fmt(quantity * entryCost)}`),
-    pair('Planned stop loss', `₹${fmt(quantity * loss)}`), pair('Net target profit', `₹${fmt(quantity * reward)}`),
-    pair('Estimated costs at stop', `₹${fmt(quantity * rate * (entry + stop))}`),
-    pair('Planned loss on position', `${fmt(loss / entryCost * 100)}%`),
-    pair('Reward to risk', `${fmt(ratio)}:1`)
-  ].join('')}</div>`;
-});
+function renderResearchReport({analysis, evidence, company, symbol, exchange, displayHorizon, average}) {
+  const data = analysis.status === 'fulfilled' ? analysis.value : null;
+  const checks = evidence.status === 'fulfilled' ? evidence.value : null;
+  const market = data?.market_data;
+  const fund = data?.fundamental;
+  const daily = data?.timeframes?.daily;
+  const weekly = data?.timeframes?.weekly;
+  const relative = checks?.relative;
+  const events = checks?.events;
+  const price = value => value == null ? 'Not verified' : `₹${fmt(value)}`;
+  const percent = value => value == null ? 'Not verified' : `${fmt(value)}%`;
+  const text = value => value ?? 'Not verified';
+  const section = (title, rows, note) => `<section class="panel"><h3>${title}</h3><div class="rows">${rows.join('')}</div>
+    ${note ? `<p class="hint">${escapeHtml(note)}</p>` : ''}</section>`;
+  const move = market?.price != null && average != null ? market.price - average : null;
+  const amount = value => value == null ? 'Not verified' : fund?.units === 'crore' ? `${price(value)} crore` : fmt(value);
+  const gaps = [...(data?.decision?.reasons ?? []),
+    'Exchange filings, independent news and regulatory checks, peer valuations, and delivery percentage were not independently verified.'];
+  if (analysis.status === 'rejected') gaps.unshift(analysis.reason.message);
+  if (evidence.status === 'rejected') gaps.push(evidence.reason.message);
+  const articles = Array.isArray(fund?.news) ? fund.news : [];
+  researchOutput.innerHTML = `
+    <h2>${escapeHtml(data?.company || company || symbol)} · ${escapeHtml(exchange + ':' + symbol)}</h2>
+    <p class="hint">${escapeHtml(displayHorizon)} · ${average != null ? 'Holding' : 'Considering buying'}</p>
+    ${section('Price and market', [
+      pair('Last traded price',price(market?.ltp)), pair('Last trade time',text(market?.last_trade_time)),
+      pair('Quote time',text(market?.quote_time)), pair('Market status',text(market?.market_status)),
+      pair('Previous close',price(market?.previous_close)), pair('Day high',price(market?.high)),
+      pair('Day low',price(market?.low)), pair('Volume',text(market?.volume)),
+      ...(average != null ? [pair('Your entry',price(average)),pair('Change per share',price(move))] : [])
+    ], market?.source)}
+    ${section('Fundamentals and valuation', [
+      pair('Sector',text(fund?.sector)),pair('P/E',text(fund?.pe)),pair('P/B',text(fund?.pb)),
+      pair('EV/EBITDA',text(fund?.ev_ebitda)),pair('ROE',percent(fund?.roe == null ? null : fund.roe * 100)),
+      pair('ROCE',percent(fund?.roce)),pair('Debt/equity',text(fund?.debt_equity)),
+      pair('Revenue',amount(fund?.revenue)),pair('Net income',amount(fund?.net_income)),
+      pair('Operating cash flow',amount(fund?.operating_cash_flow)),pair('Reporting period',text(fund?.period))
+    ], fund?.source ?? fund?.reason)}
+    ${section('Technicals and market comparison', [
+      pair('Daily candle',text(daily?.date)),pair('Weekly candle',text(weekly?.date)),pair('Daily RSI',text(daily?.rsi)),
+      pair('Daily MACD',text(daily?.macd)),pair('Daily SMA 20',price(daily?.sma20)),pair('Daily SMA 50',price(daily?.sma50)),
+      pair('Daily SMA 200',price(daily?.sma200)),pair('Daily support',price(daily?.support)),pair('Daily resistance',price(daily?.resistance)),
+      pair('20-session stock return',percent(relative?.stock)),pair('20-session Nifty 50 return',percent(relative?.benchmark)),
+      pair('Relative performance',relative ? `${fmt(relative.difference)} percentage points` : 'Not verified'),
+      pair('Benchmark comparison date',text(relative?.as_of)),
+      pair('Sector direction',checks?.sector ? `${checks.sector.index} · ${checks.sector.direction} · ${checks.sector.as_of}` : 'Not verified')
+    ], 'Source: Upstox completed daily and weekly candles.')}
+    <section class="panel"><h3>Company events and news</h3>
+      ${events ? `<p class="hint">${escapeHtml(events.source ?? 'Upstox Corporate Actions')} · Checked ${escapeHtml(events.checked_at ?? 'time unavailable')}</p>
+        ${events.events.length ? `<ul>${events.events.map(item => `<li>${escapeHtml(item.date)} · ${escapeHtml(item.name)} · ${item.upcoming ? 'Upcoming' : 'Past'}</li>`).join('')}</ul>`
+        : '<p class="hint">No corporate actions were returned for the checked period.</p>'}`
+      : '<p class="hint">Corporate actions were not verified.</p>'}
+      ${articles.length ? `<ul>${articles.map(item => `<li>${escapeHtml(item.publishedDate ?? 'Date unavailable')} · ${escapeHtml(item.title ?? 'News item')}</li>`).join('')}</ul>`
+      : '<p class="hint">Independent news coverage was not verified.</p>'}
+    </section>
+    <section class="panel"><h3>Research view</h3><p><strong>${average != null ? 'REVIEW HOLDING' : escapeHtml(data?.decision?.action ?? 'NO TRADE')}</strong></p>
+      <p class="hint">${average != null ? 'The entry price is used only to show your per-share change. Review the verified data and gaps before making a holding decision.' : 'Entry and exit levels require the missing evidence to be verified.'}</p>
+      <h3>Data gaps</h3><ul>${gaps.map(gap => `<li>${escapeHtml(gap)}</li>`).join('')}</ul>
+    </section>`;
+}
 
 const actions = {single: analyse, scanner: scan, backtest};
 for (const form of document.querySelectorAll('[data-action]')) {
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (isPagesPreview || form.querySelector('[type="submit"]').disabled) return;
-    const invalid = filterControls.find(field => !field.checkValidity());
-    if (invalid) {
-      invalid.closest('details').open = true;
-      invalid.reportValidity();
-      invalid.scrollIntoView({block: 'center'});
-      return;
-    }
     actions[form.dataset.action]();
   });
 }
@@ -1232,7 +572,7 @@ async function analyse() {
   const error = document.getElementById('err');
   button.disabled = true;
   button.textContent = 'Analysing…';
-  lockResearchFilters(1);
+
   error.textContent = '';
   hasAnalysis = false;
   document.getElementById('output').classList.add('hidden');
@@ -1252,7 +592,7 @@ async function analyse() {
   } finally {
     button.disabled = false;
     button.textContent = 'Analyse stock';
-    lockResearchFilters(-1);
+
   }
 }
 function showValidation(history) {
@@ -1410,7 +750,7 @@ async function backtest() {
   const filters = selectedFilters();
   const symbol = document.getElementById('bsymbol').value.trim().toUpperCase();
   const exchange = document.getElementById('bexchange').value;
-  lockResearchFilters(1);
+
   button.disabled = true;
   output.replaceChildren();
   error.textContent = '';
@@ -1423,7 +763,7 @@ async function backtest() {
     error.textContent = failure.message;
   } finally {
     button.disabled = false;
-    lockResearchFilters(-1);
+
   }
 }
 const watchlistForm = document.getElementById('watchlist-form');
@@ -1436,7 +776,6 @@ function clearWatchlist() {
   watchlistStatus.textContent = '';
 }
 watchlistInput.addEventListener('input', clearWatchlist);
-for (const field of filterControls) field.addEventListener('change', clearWatchlist);
 
 watchlistForm.addEventListener('submit', async event => {
   event.preventDefault();
@@ -1447,16 +786,10 @@ watchlistForm.addEventListener('submit', async event => {
     watchlistStatus.textContent = 'Enter 1 to 10 stock symbols.';
     return;
   }
-  const invalid = filterControls.find(field => !field.checkValidity());
-  if (invalid) {
-    invalid.closest('details').open = true;
-    invalid.reportValidity();
-    return;
-  }
   const button = document.getElementById('watchlist-button');
   const filters = selectedFilters();
   button.disabled = watchlistInput.disabled = true;
-  lockResearchFilters(1);
+
   watchlistStatus.textContent = 'Checking price history…';
   try {
     const data = await api('/api/scan/watchlist', {...filters, symbols});
@@ -1478,7 +811,7 @@ watchlistForm.addEventListener('submit', async event => {
     watchlistStatus.textContent = error.message;
   } finally {
     button.disabled = watchlistInput.disabled = false;
-    lockResearchFilters(-1);
+
   }
 });
 
@@ -1505,7 +838,7 @@ async function scan() {
   const meta = document.getElementById('scanmeta');
   const results = document.getElementById('scanresults');
   const filters = selectedFilters();
-  lockResearchFilters(1);
+
   button.disabled = true;
   button.textContent = 'Scanning universe…';
   error.textContent = '';
@@ -1539,7 +872,7 @@ async function scan() {
   } catch (failure) {
     error.textContent = failure.message;
   } finally {
-    lockResearchFilters(-1);
+
     button.disabled = false;
     button.textContent = 'Check full scan';
   }
