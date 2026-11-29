@@ -1,0 +1,398 @@
+import os, math, json, datetime, time
+from typing import Optional, List
+import pandas as pd
+import numpy as np
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+from dotenv import load_dotenv
+load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+app = FastAPI(title="SwingTrade AI — Upstox Edition", version="4.0.0")
+app.mount("/static", StaticFiles(directory=os.path.join(APP_DIR,"static")), name="static")
+
+UPSTOX_CLIENT_ID=os.getenv("UPSTOX_CLIENT_ID","").strip()
+UPSTOX_CLIENT_SECRET=os.getenv("UPSTOX_CLIENT_SECRET","").strip()
+UPSTOX_REDIRECT_URI=os.getenv("UPSTOX_REDIRECT_URI","http://127.0.0.1:8000/auth/upstox/callback").strip()
+UPSTOX_ACCESS_TOKEN=os.getenv("UPSTOX_ACCESS_TOKEN","").strip()
+TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
+_OAUTH_STATE=None
+FMP_KEY=os.getenv("FMP_API_KEY","").strip()
+_SESSION=None
+_SESSION_DAY=None
+
+class AnalyzeRequest(BaseModel):
+    symbol:str
+    exchange:str="NSE"
+    capital:float=100000
+    risk_pct:float=1.0
+    holding_days:int=15
+    average_buy_price:Optional[float]=None
+    quantity_held:Optional[int]=None
+
+def read_access_token():
+    if UPSTOX_ACCESS_TOKEN: return UPSTOX_ACCESS_TOKEN
+    try:
+        with open(TOKEN_FILE,encoding="utf-8") as f: return str(json.load(f).get("access_token","")).strip()
+    except Exception: return ""
+
+def upstox_headers():
+    token=read_access_token()
+    if not token: raise RuntimeError("Upstox is not connected. Click Connect Upstox and complete secure login.")
+    return {"Authorization":f"Bearer {token}","Accept":"application/json","Content-Type":"application/json"}
+
+def upstox_get(url, params=None):
+    import requests
+    r=requests.get(url,headers=upstox_headers(),params=params,timeout=25)
+    if r.status_code==401: raise RuntimeError("Upstox access token expired. Please connect to Upstox again.")
+    if not r.ok: raise RuntimeError(f"Upstox API error {r.status_code}: {r.text[:500]}")
+    payload=r.json()
+    if payload.get("status") not in (None,"success"): raise RuntimeError("Upstox API error: "+str(payload)[:500])
+    return payload
+
+def load_instruments():
+    try:
+        with open(os.path.join(APP_DIR,"instruments.json"),encoding="utf-8") as f: return json.load(f)
+    except Exception: return {}
+
+def resolve_instrument(symbol,exchange):
+    return load_instruments().get(f"{exchange.upper()}:{symbol.upper()}")
+
+def candle_df(symbol,exchange,inst):
+    from urllib.parse import quote
+    end=datetime.date.today(); start=end-datetime.timedelta(days=1900)
+    key=quote(str(inst["instrument_key"]),safe="")
+    url=f"https://api.upstox.com/v3/historical-candle/{key}/days/1/{end.isoformat()}/{start.isoformat()}"
+    result=upstox_get(url)
+    rows=(result.get("data") or {}).get("candles") or []
+    if not rows: raise RuntimeError("Upstox returned no daily candles for this instrument.")
+    df=pd.DataFrame(rows,columns=["date","open","high","low","close","volume","oi"][:len(rows[0])])
+    df["date"]=pd.to_datetime(df["date"],errors="coerce",utc=True).dt.tz_convert("Asia/Kolkata").dt.tz_localize(None)
+    for c in ["open","high","low","close","volume"]: df[c]=pd.to_numeric(df[c],errors="coerce")
+    return df.dropna(subset=["close"]).sort_values("date").reset_index(drop=True)
+
+def get_ltp(inst):
+    result=upstox_get("https://api.upstox.com/v3/market-quote/ltp",params={"instrument_key":inst["instrument_key"]})
+    data=result.get("data") or {}; quote=next(iter(data.values()),None)
+    if not quote or quote.get("last_price") is None: raise RuntimeError("Upstox LTP response did not contain a last price.")
+    return quote
+
+def import_upstox_instruments():
+    import requests, gzip
+    url="https://assets.upstox.com/market-quote/instruments/exchange/complete.json.gz"
+    r=requests.get(url,timeout=60); r.raise_for_status()
+    rows=json.loads(gzip.decompress(r.content).decode("utf-8")); universe={}
+    for row in rows:
+        ex=row.get("exchange")
+        if ex not in ("NSE","BSE") or row.get("instrument_type")!="EQ": continue
+        sym=(row.get("trading_symbol") or "").upper(); key=row.get("instrument_key")
+        if sym and key:
+            universe[f"{ex}:{sym}"]={"instrument_key":key,"tradingsymbol":sym,"name":row.get("name","")}
+    if not universe: raise RuntimeError("No NSE/BSE equity instruments found in Upstox instrument master.")
+    with open(os.path.join(APP_DIR,"instruments.json"),"w",encoding="utf-8") as f: json.dump(universe,f,indent=2)
+    return len(universe)
+
+def rsi(s,n=14):
+    d=s.diff(); up=d.clip(lower=0).ewm(alpha=1/n,adjust=False).mean()
+    dn=(-d.clip(upper=0)).ewm(alpha=1/n,adjust=False).mean()
+    return 100-100/(1+up/dn.replace(0,np.nan))
+
+def indicators(df):
+    d=df.copy(); c=d.close
+    d["ema9"]=c.ewm(span=9,adjust=False).mean(); d["ema21"]=c.ewm(span=21,adjust=False).mean()
+    for n in [20,50,100,200]: d[f"sma{n}"]=c.rolling(n).mean()
+    d["rsi"]=rsi(c)
+    e12=c.ewm(span=12,adjust=False).mean(); e26=c.ewm(span=26,adjust=False).mean()
+    d["macd"]=e12-e26; d["signal"]=d.macd.ewm(span=9,adjust=False).mean()
+    d["volavg"]=d.volume.rolling(20).mean()
+    # ADX (Wilder-style rolling approximation)
+    up=d.high.diff(); down=-d.low.diff()
+    plus_dm=np.where((up>down)&(up>0),up,0.0); minus_dm=np.where((down>up)&(down>0),down,0.0)
+    tr=pd.concat([d.high-d.low,(d.high-d.close.shift()).abs(),(d.low-d.close.shift()).abs()],axis=1).max(axis=1)
+    atr=tr.ewm(alpha=1/14,adjust=False).mean()
+    pdi=100*pd.Series(plus_dm,index=d.index).ewm(alpha=1/14,adjust=False).mean()/atr.replace(0,np.nan)
+    mdi=100*pd.Series(minus_dm,index=d.index).ewm(alpha=1/14,adjust=False).mean()/atr.replace(0,np.nan)
+    d["adx"]=(100*(pdi-mdi).abs()/(pdi+mdi).replace(0,np.nan)).ewm(alpha=1/14,adjust=False).mean()
+    d["plus_di"]=pdi; d["minus_di"]=mdi
+    mid=c.rolling(20).mean(); sd=c.rolling(20).std()
+    d["bb_upper"]=mid+2*sd; d["bb_lower"]=mid-2*sd
+    # Supertrend approximation
+    hl2=(d.high+d.low)/2; ub=hl2+3*atr; lb=hl2-3*atr
+    st=pd.Series(index=d.index,dtype=float); direction=pd.Series(index=d.index,dtype=int)
+    for i in range(len(d)):
+        if i==0: st.iloc[i]=ub.iloc[i]; direction.iloc[i]=-1
+        else:
+            if c.iloc[i]>ub.iloc[i-1]: direction.iloc[i]=1
+            elif c.iloc[i]<lb.iloc[i-1]: direction.iloc[i]=-1
+            else: direction.iloc[i]=direction.iloc[i-1]
+            st.iloc[i]=lb.iloc[i] if direction.iloc[i]==1 else ub.iloc[i]
+    d["supertrend"]=st; d["st_dir"]=direction
+    return d
+
+def technical_analysis(df):
+    d=indicators(df); x=d.iloc[-1]; prev=d.iloc[-2]
+    score=50; reasons=[]
+    checks=[
+      (pd.notna(x.sma20) and x.close>x.sma20,7,"Price above 20-day SMA"),
+      (pd.notna(x.sma50) and x.close>x.sma50,8,"Price above 50-day SMA"),
+      (pd.notna(x.sma200) and x.close>x.sma200,8,"Price above 200-day SMA"),
+      (x.ema9>x.ema21,7,"EMA 9 above EMA 21"),
+      (x.macd>x.signal,7,"MACD above signal"),
+      (x.st_dir==1,5,"Supertrend bullish"),
+      (pd.notna(x.adx) and x.adx>20 and x.plus_di>x.minus_di,5,"ADX confirms positive directional trend"),
+      (pd.notna(x.volavg) and x.volavg>0 and x.volume>=1.5*x.volavg,5,"Volume at least 1.5x 20-day average"),
+    ]
+    for ok,pts,label in checks:
+        if ok: score+=pts; reasons.append(label)
+        else: score-=max(2,pts//2)
+    if pd.notna(x.rsi):
+        if 50<=x.rsi<=68: score+=8; reasons.append("RSI in constructive momentum zone")
+        elif x.rsi>75: score-=10; reasons.append("RSI overbought; avoid chasing")
+        elif x.rsi<30: score+=1; reasons.append("RSI oversold; wait for reversal confirmation")
+        elif x.rsi<45: score-=3
+    score=int(max(0,min(100,score)))
+    support=float(d.low.tail(20).min()); resistance=float(d.high.tail(20).max())
+    return {"score":score,"rsi":round(float(x.rsi),2) if pd.notna(x.rsi) else None,
+      "macd":round(float(x.macd),3),"macd_signal":round(float(x.signal),3),
+      "ema9":round(float(x.ema9),2),"ema21":round(float(x.ema21),2),
+      "sma20":round(float(x.sma20),2) if pd.notna(x.sma20) else None,
+      "sma50":round(float(x.sma50),2) if pd.notna(x.sma50) else None,
+      "sma200":round(float(x.sma200),2) if pd.notna(x.sma200) else None,
+      "adx":round(float(x.adx),2) if pd.notna(x.adx) else None,
+      "supertrend":"Bullish" if x.st_dir==1 else "Bearish",
+      "bb_upper":round(float(x.bb_upper),2) if pd.notna(x.bb_upper) else None,
+      "bb_lower":round(float(x.bb_lower),2) if pd.notna(x.bb_lower) else None,
+      "support":round(support,2),"resistance":round(resistance,2),
+      "volume":int(x.volume),"avg_volume_20d":int(x.volavg) if pd.notna(x.volavg) else None,
+      "reasons":reasons,"date":str(x.date),
+      "chart":[{"date":str(z.date)[:10],"close":round(float(z.close),2)} for z in d.tail(100).itertuples()],
+      "last_close":round(float(x.close),2)}
+
+def fundamentals(symbol,exchange):
+    if not FMP_KEY: return {"available":False,"reason":"FMP_API_KEY not configured"}
+    ticker=symbol.upper()+(".NS" if exchange.upper()=="NSE" else ".BO")
+    def get(ep):
+        import requests
+        r=requests.get("https://financialmodelingprep.com/stable/"+ep,params={"symbol":ticker,"apikey":FMP_KEY},timeout=15)
+        return r.json() if r.ok else []
+    try:
+        p=get("profile"); inc=get("income-statement"); rat=get("ratios"); news=get("news/stock")
+        p=p[0] if isinstance(p,list) and p else {}; inc=inc[0] if isinstance(inc,list) and inc else {}; rat=rat[0] if isinstance(rat,list) and rat else {}
+        return {"available":bool(p or inc or rat),"company":p.get("companyName"),"sector":p.get("sector"),
+          "industry":p.get("industry"),"pe":rat.get("priceToEarningsRatio"),"pb":rat.get("priceToBookRatio"),
+          "roe":rat.get("returnOnEquity"),"debt_equity":rat.get("debtToEquityRatio"),
+          "revenue":inc.get("revenue"),"net_income":inc.get("netIncome"),"eps":inc.get("eps"),
+          "news":news[:5] if isinstance(news,list) else []}
+    except Exception as e: return {"available":False,"reason":str(e)}
+
+def make_plan(price,ta,capital,risk_pct,days):
+    support=float(ta.get("support") or price*.95)
+    stop=min(support,price*.95)
+    if stop<=0 or stop>=price: stop=price*.95
+    per=max(price-stop,price*.005)
+    budget=capital*max(0,min(risk_pct,2))/100
+    risk_qty=math.floor(budget/per) if per else 0
+    affordable_qty=math.floor(max(0,capital)/price) if price>0 else 0
+    qty=max(0,min(risk_qty,affordable_qty))
+    return {"entry":round(price,2),"stop_loss":round(stop,2),
+      "target1":round(price+2*per,2),"target2":round(price+3*per,2),
+      "risk_reward":2.0,"risk_budget":round(budget,2),
+      "suggested_quantity":qty,"estimated_position_value":round(qty*price,2),
+      "max_loss_at_stop":round(qty*per,2),"holding_days":days}
+
+def analyze_one(symbol,exchange,inst,capital=100000,risk_pct=1,days=15):
+    df=candle_df(symbol,exchange,inst); ta=technical_analysis(df); f=fundamentals(symbol,exchange)
+    qd=get_ltp(inst); price=float(qd.get("last_price") or ta["last_close"])
+    prev=ta["last_close"]; chg=(price-prev)/prev*100 if prev else 0
+    fscore=None
+    core=[f.get("roe"),f.get("debt_equity"),f.get("pe"),f.get("net_income")]
+    if f.get("available") and all(isinstance(v,(int,float)) for v in core):
+        fscore=40
+        fscore+=20 if f["roe"]>=0.12 else (8 if f["roe"]>0 else 0)
+        fscore+=15 if 0<=f["debt_equity"]<0.75 else (7 if f["debt_equity"]<1.5 else 0)
+        fscore+=15 if 0<f["pe"]<35 else (5 if 0<f["pe"]<60 else 0)
+        fscore+=10 if f["net_income"]>0 else 0
+        fscore=min(100,fscore)
+    plan=make_plan(price,ta,capital,risk_pct,days)
+    bullish_structure=(ta["sma50"] is not None and price>ta["sma50"] and ta["rsi"] is not None and 50<=ta["rsi"]<=68)
+    verdict="BUY CANDIDATE" if ta["score"]>=75 and fscore is not None and fscore>=65 and bullish_structure and plan["suggested_quantity"]>0 else ("AVOID" if ta["score"]<35 else "WAIT / HOLD")
+    return {"symbol":symbol,"exchange":exchange,"company":f.get("company") or symbol,"price":round(price,2),
+      "change_pct":round(chg,2),"data_timestamp":qd.get("exchTradeTime") or qd.get("exchFeedTime"),
+      "data_source":"Upstox API","technical":ta,"fundamental":f,"fundamental_score":fscore,
+      "verdict":verdict,"trade_plan":plan}
+
+class AnalyzeRequest(BaseModel):
+    symbol:str; exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15
+class ScanRequest(BaseModel):
+    exchange:str="NSE"; capital:float=100000; risk_pct:float=1; holding_days:int=15; limit:int=10
+
+class BacktestRequest(BaseModel):
+    symbol:str
+    exchange:str="NSE"
+    lookback_days:int=365
+    initial_capital:float=100000
+
+@app.get("/")
+def home(): return FileResponse(os.path.join(APP_DIR,"static","index.html"))
+
+@app.get("/manifest.webmanifest")
+def pwa_manifest():
+    return FileResponse(os.path.join(APP_DIR,"static","manifest.webmanifest"), media_type="application/manifest+json")
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(os.path.join(APP_DIR,"static","sw.js"), media_type="application/javascript", headers={"Cache-Control":"no-cache", "Service-Worker-Allowed":"/"})
+@app.get("/api/health")
+def health():
+    return {"status":"ok","broker":"Upstox","credentials_configured":bool(UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET),
+            "connected":bool(read_access_token()),"fundamentals_configured":bool(FMP_KEY),
+            "universe_size":len(load_instruments())}
+
+@app.get("/auth/upstox/login")
+def upstox_login():
+    from fastapi.responses import RedirectResponse
+    from urllib.parse import urlencode
+    import secrets
+    global _OAUTH_STATE
+    if not UPSTOX_CLIENT_ID or not UPSTOX_CLIENT_SECRET:
+        raise HTTPException(400,"Set UPSTOX_CLIENT_ID and UPSTOX_CLIENT_SECRET in .env first.")
+    _OAUTH_STATE=secrets.token_urlsafe(24)
+    params={"response_type":"code","client_id":UPSTOX_CLIENT_ID,"redirect_uri":UPSTOX_REDIRECT_URI,"state":_OAUTH_STATE}
+    return RedirectResponse("https://api.upstox.com/v2/login/authorization/dialog?"+urlencode(params))
+
+@app.get("/auth/upstox/callback")
+def upstox_callback(code:str="",state:str="",error:str=""):
+    from fastapi.responses import HTMLResponse
+    global _OAUTH_STATE
+    if error: return HTMLResponse("<h2>Upstox login was not completed.</h2>",status_code=400)
+    if not code or not _OAUTH_STATE or state!=_OAUTH_STATE:
+        raise HTTPException(400,"Invalid or expired OAuth state. Start Connect Upstox again.")
+    _OAUTH_STATE=None
+    import requests
+    data={"code":code,"client_id":UPSTOX_CLIENT_ID,"client_secret":UPSTOX_CLIENT_SECRET,
+          "redirect_uri":UPSTOX_REDIRECT_URI,"grant_type":"authorization_code"}
+    r=requests.post("https://api.upstox.com/v2/login/authorization/token",data=data,
+        headers={"accept":"application/json","Content-Type":"application/x-www-form-urlencoded"},timeout=25)
+    if not r.ok: raise HTTPException(502,"Upstox token exchange failed: "+r.text[:400])
+    token=r.json().get("access_token")
+    if not token: raise HTTPException(502,"Upstox response did not contain an access token.")
+    with open(TOKEN_FILE,"w",encoding="utf-8") as f: json.dump({"access_token":token,"saved_at":datetime.datetime.now().isoformat()},f)
+    try: os.chmod(TOKEN_FILE,0o600)
+    except Exception: pass
+    return HTMLResponse("<h2>Upstox connected successfully.</h2><p>Return to SwingTrade AI.</p><script>setTimeout(()=>location.href='/',1500)</script>")
+
+@app.post("/api/instruments/refresh")
+def refresh_instruments():
+    try: return {"status":"ok","count":import_upstox_instruments(),"message":"Latest Upstox NSE/BSE equity instrument master imported."}
+    except Exception as e: raise HTTPException(502,str(e))
+
+@app.post("/api/logout")
+def logout_upstox():
+    try:
+        if os.path.exists(TOKEN_FILE): os.remove(TOKEN_FILE)
+    except Exception as e: raise HTTPException(500,str(e))
+    return {"status":"ok","message":"Local Upstox token removed."}
+
+@app.post("/api/analyze")
+def analyze(req:AnalyzeRequest):
+    s=req.symbol.strip().upper(); ex=req.exchange.upper()
+    inst=resolve_instrument(s,ex)
+    if not inst: raise HTTPException(400,f"{ex}:{s} not found in instruments.json. Refresh the Upstox instrument master from the Settings panel.")
+    try: return analyze_one(s,ex,inst,req.capital,req.risk_pct,req.holding_days)
+    except Exception as e: raise HTTPException(502,str(e))
+
+@app.post("/api/scan")
+def scan(req:ScanRequest):
+    ex=req.exchange.upper(); universe=load_instruments()
+    items=[(k.split(":",1)[1],v) for k,v in universe.items() if k.startswith(ex+":") and v.get("tradingsymbol")]
+    if not items: raise HTTPException(400,"No Upstox instruments configured. Use Refresh instruments first.")
+    results=[]; errors=[]
+    # Conservative serial requests; respect broker rate limits and avoid bursts.
+    for sym,inst in items:
+        try:
+            a=analyze_one(sym,ex,inst,req.capital,req.risk_pct,req.holding_days)
+            ta=a["technical"]
+            # Score ranks momentum/trend/liquidity; fundamentals are displayed but unavailable data is not fabricated.
+            if ta["avg_volume_20d"] and ta["avg_volume_20d"]>0:
+                volratio=ta["volume"]/ta["avg_volume_20d"]
+            else: volratio=0
+            rank=0.70*ta["score"]+min(15,volratio*5)+ (5 if ta["rsi"] is not None and 50<=ta["rsi"]<=68 else 0)
+            a["scanner_score"]=round(rank,1)
+            a["scanner_status"]="BUY CANDIDATE" if a["verdict"]=="BUY CANDIDATE" else ("WATCH" if ta["score"]>=60 else "SKIP")
+            results.append(a)
+        except Exception as e: errors.append({"symbol":sym,"error":str(e)})
+        time.sleep(0.15)
+    results.sort(key=lambda x:x["scanner_score"],reverse=True)
+    return {"exchange":ex,"generated_at":datetime.datetime.now().astimezone().isoformat(),
+      "universe_checked":len(items),"successful":len(results),"failed":len(errors),
+      "top10":results[:max(1,min(req.limit,10))],"errors":errors[:20],
+      "method":"Technical momentum, trend and relative volume ranking. Fundamentals shown separately where licensed data is available.",
+      "note":"Scanner results are candidates for manual review, not automatic buy instructions. No orders are placed."}
+
+
+def run_backtest(symbol, exchange, inst, lookback_days, initial_capital):
+    """Conservative daily-bar EMA crossover test; entry next session, stop checked before target."""
+    df=candle_df(symbol,exchange,inst).copy()
+    cutoff=pd.Timestamp.now(tz=None)-pd.Timedelta(days=max(180,min(int(lookback_days),1800)))
+    df=df[df["date"]>=cutoff].reset_index(drop=True)
+    if len(df)<80:
+        raise RuntimeError("Not enough daily candles for a meaningful backtest (need at least 80).")
+    df["ema9"]=df.close.ewm(span=9,adjust=False).mean()
+    df["ema21"]=df.close.ewm(span=21,adjust=False).mean()
+    df["sma50"]=df.close.rolling(50).mean()
+    tr=pd.concat([df.high-df.low,(df.high-df.close.shift()).abs(),(df.low-df.close.shift()).abs()],axis=1).max(axis=1)
+    df["atr"]=tr.ewm(alpha=1/14,adjust=False).mean()
+    trades=[]; cash=float(initial_capital); equity=[cash]; position=None
+    for i in range(51,len(df)):
+        row=df.iloc[i]; prev=df.iloc[i-1]
+        if position:
+            exit_price=None; reason=None
+            if row.low<=position["stop"]:
+                exit_price=position["stop"]; reason="Stop loss"
+            elif row.high>=position["target"]:
+                exit_price=position["target"]; reason="Target"
+            elif i==len(df)-1:
+                exit_price=float(row.close); reason="End of test"
+            if exit_price is not None:
+                pnl=(exit_price-position["entry"])*position["qty"]
+                cash+=pnl
+                trades.append({k:v for k,v in position.items() if k!="entry_index"}|{"exit_date":str(row.date)[:10],"exit":round(exit_price,2),
+                    "pnl":round(pnl,2),"return_pct":round(pnl/(position["entry"]*position["qty"])*100,2),"exit_reason":reason})
+                position=None
+        if position is None and prev.ema9<=prev.ema21 and row.ema9>row.ema21 and row.close>row.sma50 and pd.notna(row.atr):
+            entry_i=min(i+1,len(df)-1); entry=float(df.iloc[entry_i].open)
+            stop=max(entry-2*float(row.atr),entry*.93); risk=entry-stop
+            if risk>0 and cash>0:
+                qty=min(math.floor((cash*.01)/risk),math.floor(cash/entry))
+                if qty>0:
+                    position={"entry_date":str(df.iloc[entry_i].date)[:10],"entry_index":entry_i,"entry":round(entry,2),
+                        "stop":round(stop,2),"target":round(entry+2*risk,2),"qty":int(qty)}
+        mtm=cash+((float(row.close)-position["entry"])*position["qty"] if position and i>=position.get("entry_index",i) else 0)
+        equity.append(mtm)
+    if position:
+        last=df.iloc[-1]; exit_price=float(last.close); pnl=(exit_price-position["entry"])*position["qty"]
+        cash+=pnl
+        trades.append({k:v for k,v in position.items() if k!="entry_index"}|{"exit_date":str(last.date)[:10],"exit":round(exit_price,2),"pnl":round(pnl,2),
+            "return_pct":round(pnl/(position["entry"]*position["qty"])*100,2),"exit_reason":"End of test"})
+    wins=[t for t in trades if t["pnl"]>0]; losses=[t for t in trades if t["pnl"]<0]
+    gp=sum(t["pnl"] for t in wins); gl=abs(sum(t["pnl"] for t in losses))
+    peak=initial_capital; max_dd=0
+    for value in equity:
+        peak=max(peak,value); max_dd=max(max_dd,(peak-value)/peak*100 if peak else 0)
+    return {"symbol":symbol,"exchange":exchange,"period_start":str(df.iloc[0].date)[:10],"period_end":str(df.iloc[-1].date)[:10],
+        "initial_capital":round(initial_capital,2),"ending_capital":round(cash,2),"net_pnl":round(cash-initial_capital,2),
+        "return_pct":round((cash/initial_capital-1)*100,2) if initial_capital else 0,"trades":len(trades),
+        "win_rate":round(len(wins)/len(trades)*100,1) if trades else 0,
+        "profit_factor":round(gp/gl,2) if gl else (None if not gp else "∞"),"max_drawdown_pct":round(max_dd,2),
+        "trade_log":trades[-30:],"method":"Daily EMA 9/21 bullish crossover above SMA50; next-session open entry; 2x ATR stop and 2R target; stop assumed first if both levels trade within one daily candle. Brokerage, taxes, slippage and corporate-action adjustments are not modelled."}
+
+@app.post("/api/backtest")
+def backtest(req:BacktestRequest):
+    s=req.symbol.strip().upper(); ex=req.exchange.upper()
+    if req.initial_capital<=0: raise HTTPException(400,"Initial capital must be greater than zero.")
+    inst=resolve_instrument(s,ex)
+    if not inst: raise HTTPException(400,f"{ex}:{s} not found in instruments.json.")
+    try: return run_backtest(s,ex,inst,req.lookback_days,req.initial_capital)
+    except Exception as e: raise HTTPException(502,str(e))
