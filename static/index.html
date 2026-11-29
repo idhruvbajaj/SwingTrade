@@ -105,10 +105,6 @@ table { width: 100%; min-width: 500px; border-collapse: collapse; font-size: .86
 th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); white-space: nowrap; }
 tbody tr:last-child td { border-bottom: 0; }
-#settings { margin-top: 20px; }
-#settings summary { cursor: pointer; font-weight: 740; min-height: 44px; padding-block: 10px; }
-#settings[open] summary { margin-bottom: 8px; }
-#settings .panel { margin-bottom: 0; }
 .hidden, [hidden] { display: none !important; }
 @media (max-width: 760px) {
   .cols { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -198,6 +194,22 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 .portfolio-box { margin-top: 16px; }
 .portfolio-box summary { cursor: pointer; padding-block: 10px; min-height: 44px; font-weight: 740; }
 .portfolio-box summary:focus-visible { outline-offset: 2px; }
+.broker-settings-button {
+  flex: none; min-width: 44px; padding: 0; border: 1px solid #769287;
+  background: transparent; color: #f6f4eb; font-size: 1.3rem;
+}
+.broker-settings-button:hover:not(:disabled) { background: #275847; }
+.broker-settings {
+  box-sizing: border-box; width: min(460px, calc(100% - 32px)); max-height: calc(100% - 32px);
+  margin: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) auto auto;
+  padding: 20px; overflow: auto; border: 1px solid var(--border); border-radius: 16px;
+  background: var(--surface); color: var(--text);
+}
+.broker-settings::backdrop { background: #0d211d70; }
+.broker-settings-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; }
+.broker-settings-heading h2 { margin-top: 8px; }
+.broker-settings-heading button { background: var(--raised); color: var(--text); padding-inline: 10px; }
+.broker-settings-actions { display:flex; flex-wrap:wrap; gap:8px; }
 </style></head><body>
 <header class="site-header">
   <div class="shell header-inner">
@@ -209,6 +221,7 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
       <button type="button" class="install-app" id="install-app" hidden>Install app</button>
       <span class="small" id="health" role="status">Checking connection…</span>
       <a class="connect-link" id="primary-connect" href="/auth/upstox/login">Connect Upstox</a>
+      <button class="broker-settings-button" id="open-broker-settings" type="button" aria-label="Upstox and instrument settings" aria-haspopup="dialog" aria-controls="broker-settings" title="Upstox and instrument settings"><span aria-hidden="true">⚙</span></button>
     </div>
   </div>
 </header>
@@ -334,14 +347,31 @@ button:hover:not(:disabled), .connect-link:hover { background:#164936; color:whi
 <div class="cols"><section class="panel"><h2>Technical indicators</h2><label for="technical-timeframe">Completed candles</label><select id="technical-timeframe"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select><p id="technical-date" class="hint"></p><div id="tech" class="rows"></div></section><section class="panel"><h2>Fundamentals</h2><div id="fund" class="rows"></div><p id="fundnote" class="hint"></p><div id="financial-history"></div></section></div>
 <section class="panel"><h2>Technical rationale and news</h2><div id="reasons"></div><div id="news" class="hint"></div><p class="hint">Decision-support only. Not a recommendation from Upstox or a SEBI-registered investment adviser. No trades are placed.</p></section>
 </div>
-<details id="settings"><summary>Upstox and instrument settings</summary><section class="panel"><p class="hint">Connect securely using Upstox OAuth. Your Upstox password and OTP are entered only on Upstox's website, not in this app.</p><div class="formgrid"><div><a class="connect-link" href="/auth/upstox/login">Reconnect Upstox</a></div><div><button id="refreshbtn" type="button" onclick="refreshInstruments()">Refresh instruments</button></div></div><div id="setupmsg" class="hint" role="status"></div><p class="hint">The instrument master is refreshed from Upstox's official daily JSON file. This scanner universe contains NSE/BSE cash equities only.</p></section></details>
 </main>
+<dialog id="broker-settings" class="broker-settings" aria-labelledby="broker-settings-title">
+  <div class="broker-settings-heading">
+    <h2 id="broker-settings-title">Upstox and instrument settings</h2>
+    <form method="dialog"><button type="submit" autofocus>Close</button></form>
+  </div>
+  <p class="hint">Your Upstox password and OTP are entered on Upstox’s website.</p>
+  <div class="broker-settings-actions">
+    <a class="connect-link" href="/auth/upstox/login">Reconnect Upstox</a>
+    <button id="refreshbtn" type="button" onclick="refreshInstruments()">Refresh instruments</button>
+  </div>
+  <p id="setupmsg" class="hint" role="status"></p>
+  <p class="hint">The instrument master uses Upstox’s daily NSE/BSE cash-equity list.</p>
+</dialog>
 <script>
 let chart;
 const tabs = [...document.querySelectorAll('[role="tab"]')];
 let hasAnalysis = false;
 
 const mobileLayout = matchMedia('(max-width: 700px)');
+const brokerSettings = document.getElementById('broker-settings');
+const brokerSettingsButton = document.getElementById('open-broker-settings');
+brokerSettingsButton.addEventListener('click', () => brokerSettings.showModal());
+brokerSettings.addEventListener('close', () => brokerSettingsButton.focus());
+
 const installButton = document.getElementById('install-app');
 let installEvent;
 window.addEventListener('beforeinstallprompt', event => {
@@ -893,6 +923,7 @@ async function refreshInstruments() {
 }
 const isPagesPreview = /^\/SwingTrade(?:\/|$)/i.test(window.location.pathname);
 if (isPagesPreview) {
+  brokerSettingsButton.hidden = true;
   document.getElementById('health').textContent = 'Dashboard preview';
   document.getElementById('pages-notice').classList.remove('hidden');
   document.querySelectorAll('.connect-link').forEach(link => link.style.display = 'none');
