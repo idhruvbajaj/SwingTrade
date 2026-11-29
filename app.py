@@ -1,9 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 import csv
+from collections import OrderedDict
+from threading import Lock
 from functools import lru_cache
 from contextvars import copy_context
 from zoneinfo import ZoneInfo
 from strategy import NAMES, bullish_reversal, prepare, reversal_checks, signal_mask, validation
+from advanced import RULES as ADVANCED_RULES, run_backtests, scan_candidate
 import os, math, json, datetime, time, re
 from typing import Optional, List, Literal
 from contextvars import ContextVar
@@ -34,7 +37,7 @@ TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
 browser_token = ContextVar("browser_token", default="")
 angel_token = ContextVar("angel_token", default="")
 market_provider = ContextVar("market_provider", default="upstox")
-ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/reversals", "/api/scan/evidence", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
+ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/reversals", "/api/scan/advanced", "/api/scan/advanced/detail", "/api/backtest/advanced", "/api/scan/evidence", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
 ANGEL_COOKIE = "__Host-swingtrade-angel"
 
 
@@ -142,14 +145,14 @@ def angel_instrument(symbol, exchange, instrument):
     return token
 
 
-def candle_df(symbol,exchange,inst, *, timeout=25, days=1900):
+def candle_df(symbol,exchange,inst, *, timeout=25, days=1900, end_date=None):
     if market_provider.get() == "angel":
         token = angel_instrument(symbol, exchange, inst)
         segment = "NSE" if inst["instrument_key"].startswith("NSE_INDEX|") else exchange
-        rows = angel_one.candles(angel_token.get(), segment, token, timeout, days=days)
+        rows = angel_one.candles(angel_token.get(), segment, token, timeout, days=days, end_date=end_date)
     else:
         from urllib.parse import quote
-        end = datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+        end = end_date or datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
         start = end - datetime.timedelta(days=days)
         key = quote(str(inst["instrument_key"]), safe="")
         url = f"https://api.upstox.com/v3/historical-candle/{key}/days/1/{end.isoformat()}/{start.isoformat()}"
@@ -1194,3 +1197,221 @@ def backtest(req:BacktestRequest):
         return {"strategy_name": NAMES[req.strategy], "validation": history, "source": provider_name()}
     try: return run_backtest(s,ex,inst,req.lookback_days,req.initial_capital)
     except Exception as e: raise HTTPException(502,str(e))
+
+
+class AdvancedScanRequest(BaseModel):
+    offset: int = Field(default=0, ge=0)
+    market: Literal["NSE", "BSE", "BOTH"] = "BOTH"
+    min_turnover: float = Field(default=5_000_000, ge=0, le=1e12)
+    min_price: float = Field(default=20, ge=0, le=1e6)
+    min_candles: int = Field(default=120, ge=60, le=252)
+
+
+class AdvancedBacktestRequest(BaseModel):
+    offset: int = Field(default=0, ge=0)
+    strategy: str = "all"
+    universe: Literal["single", "watchlist", "scanner", "all", "nifty50", "nifty500"] = "single"
+    listings: list[ListingRequest] = Field(default_factory=list, max_length=100)
+    market: Literal["NSE", "BSE", "BOTH"] = "BOTH"
+    years: Literal[0, 1, 2, 3, 5] = 1
+    capital: float = Field(default=100_000, ge=1, le=1e9)
+    cost_bps: float | None = Field(default=None, ge=0, le=500)
+    risk_percent: Literal[0.5, 1, 1.5, 2] = 1
+    stop_percent: float | None = Field(default=None, gt=0, lt=100)
+    atr_multiplier: float = Field(default=2, gt=0, le=20)
+    reward_risk: float = Field(default=2, ge=.1, le=20)
+    holding_days: int = Field(default=15, ge=1, le=252)
+    max_positions: int = Field(default=1, ge=1, le=10)
+    max_drawdown: float = Field(default=15, gt=0, le=100)
+
+
+ADVANCED_CANDLES = OrderedDict()
+ADVANCED_CANDLES_LOCK = Lock()
+
+
+def today_in_india():
+    return datetime.datetime.now(ZoneInfo("Asia/Kolkata")).date()
+
+
+def cached_candles(symbol, exchange, instrument, days, end_date=None):
+    token = angel_token.get() if market_provider.get() == "angel" else read_access_token()
+    india_now = datetime.datetime.now(ZoneInfo("Asia/Kolkata"))
+    cutoff = india_now.date() + datetime.timedelta(days=int(india_now.hour >= 18))
+    key = (provider_name(), hash(token), instrument["instrument_key"], days, end_date, cutoff)
+    now = time.monotonic()
+    with ADVANCED_CANDLES_LOCK:
+        cached = ADVANCED_CANDLES.get(key)
+        if cached and now - cached[0] < 900:
+            ADVANCED_CANDLES.move_to_end(key)
+            return cached[1]
+    frame = candle_df(symbol, exchange, instrument, timeout=12, days=days, end_date=end_date)
+    frame = frame[(frame.date.dt.date < cutoff) & (frame.close > 0)
+                  & (frame.open > 0) & (frame.low > 0) & (frame.high >= frame.low) & (frame.volume >= 0)]
+    with ADVANCED_CANDLES_LOCK:
+        ADVANCED_CANDLES[key] = (now, frame)
+        ADVANCED_CANDLES.move_to_end(key)
+        if len(ADVANCED_CANDLES) > 128:
+            ADVANCED_CANDLES.popitem(last=False)
+    return frame
+
+
+def cash_universe(market):
+    exchanges = research_exchanges(market)
+    return [(exchange, symbol, instrument) for key, instrument in sorted(available_instruments().items())
+            for exchange, symbol in [key.split(":", 1)] if exchange in exchanges]
+
+
+def parallel_market(function, listings):
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        workers = [pool.submit(copy_context().run, function, *listing) for listing in listings]
+        return [worker.result() for worker in workers]
+
+
+@app.post("/api/scan/advanced")
+def advanced_scan(req: AdvancedScanRequest):
+    universe = cash_universe(req.market)
+    batch = universe[req.offset:req.offset + 8]
+
+    def evaluate(exchange, symbol, instrument):
+        try:
+            candles = cached_candles(symbol, exchange, instrument, 410)
+            if len(candles) < req.min_candles or (today_in_india() - candles.date.iloc[-1].date()).days > 8:
+                return {"unavailable": True}
+            result = scan_candidate(candles, req)
+            if result:
+                result.update({"symbol": symbol, "exchange": exchange, "company": instrument.get("name") or symbol})
+            return {"result": result}
+        except (RuntimeError, OSError, ValueError) as error:
+            return {"expired": True} if "expired" in str(error) else {"unavailable": True}
+
+    result = parallel_market(evaluate, batch)
+    if any(row.get("expired") for row in result):
+        raise HTTPException(401, f"Reconnect {provider_name()} to continue.")
+    next_offset = req.offset + len(batch)
+    return {"results": [row["result"] for row in result if row.get("result")],
+            "checked":len(batch), "total":len(universe), "unavailable":sum(bool(row.get("unavailable")) for row in result),
+            "next_offset":next_offset if next_offset < len(universe) else None, "source":provider_name()}
+
+
+@app.post("/api/scan/advanced/detail")
+def advanced_scan_detail(req: ListingRequest):
+    instrument = resolve_instrument(req.symbol, req.exchange)
+    if not instrument:
+        raise HTTPException(404, "Listing not found.")
+    def optional(call):
+        try:
+            return call()
+        except (RuntimeError, OSError, ValueError, HTTPException):
+            return None
+    def market_data():
+        candles = cached_candles(req.symbol, req.exchange, instrument, 410)
+        return market_snapshot(req.exchange, instrument, candles, req.symbol) if market_provider.get() == "angel" else market_snapshot(req.exchange, instrument, candles)
+    def news():
+        key = instrument["instrument_key"]
+        payload = upstox_get("https://api.upstox.com/v2/news", {"category":"instrument_keys", "instrument_keys":key}, timeout=8)
+        items = (payload.get("data") or {}).get(key)
+        return items[:10] if isinstance(items, list) else None
+    tasks = [
+        lambda: optional(market_data),
+        lambda: optional(lambda: fundamentals(req.symbol, req.exchange, instrument, extended=True)),
+        lambda: optional(news),
+        lambda: optional(lambda: company_events(req)),
+        lambda: optional(lambda: scanner_evidence(EvidenceRequest(symbol=req.symbol, exchange=req.exchange))),
+    ]
+    quote, financials, articles, events, evidence = parallel_market(lambda task: task(), [(task,) for task in tasks])
+    return {"quote":quote,"fundamentals":financials,"news":articles,"events":events,"relative":(evidence or {}).get("relative"),
+            "news_days":7, "qualification":"NOT VERIFIED",
+            "gaps":["Upstox news covers up to seven days; the full 90-day news and regulatory review is unverified.",
+                    "Delivery percentage, sector relative strength, governance and full fundamental criteria were not verified.",
+                    "Entry, stop, targets and risk/reward require verification before a trade can qualify."]}
+
+
+@lru_cache(maxsize=1)
+def nifty500_constituents(day):
+    import requests
+    try:
+        response = requests.get("https://archives.nseindia.com/content/indices/ind_nifty500list.csv", timeout=8)
+        response.raise_for_status()
+        rows = tuple((row["Symbol"], row["Company Name"], row["ISIN Code"]) for row in csv.DictReader(response.text.splitlines()))
+        if len(rows) < 450 or len({row[0] for row in rows}) != len(rows):
+            raise ValueError("Unexpected constituent list")
+        return tuple(sorted(rows))
+    except (requests.RequestException, ValueError, KeyError):
+        raise HTTPException(502, "The official Nifty 500 constituent list is unavailable.") from None
+
+
+def backtest_universe(req):
+    day = today_in_india()
+    if req.universe in ("nifty50", "nifty500"):
+        index = nifty_constituents(day) if req.universe == "nifty50" else nifty500_constituents(day)
+        return [("NSE", symbol, {"instrument_key": f"NSE_EQ|{isin}"}) for symbol, _, isin in index]
+    universe = cash_universe(req.market if req.universe == "all" else "BOTH")
+    if req.universe == "all":
+        return universe
+    wanted = {(item.exchange, item.symbol) for item in req.listings}
+    return [row for row in universe if row[:2] in wanted]
+
+
+def advanced_history(symbol, exchange, instrument, years):
+    day = today_in_india()
+    # The broker caps a request at 2,000 days; step backward without overlapping dates.
+    pages = 5 if years == 0 else (2 if years == 5 else 1)
+    days = 1900 if years in (0, 5) else min(1900, years * 366 + 330)
+    frames = []
+    for _ in range(pages):
+        try:
+            frame = cached_candles(symbol, exchange, instrument, days, day)
+        except RuntimeError as error:
+            if frames and "no daily candles" in str(error):
+                break
+            raise
+        if frame.empty:
+            break
+        frames.append(frame)
+        day = frame.date.iloc[0].date() - datetime.timedelta(days=1)
+    return pd.concat(reversed(frames), ignore_index=True) if frames else pd.DataFrame()
+
+
+@app.post("/api/backtest/advanced")
+def advanced_backtest(req: AdvancedBacktestRequest):
+    if req.strategy != "all" and req.strategy not in ADVANCED_RULES:
+        raise HTTPException(422, "Choose a supported backtest strategy.")
+    listings = backtest_universe(req)
+    if not listings:
+        raise HTTPException(404, "No matching listings were found for this universe.")
+    if req.strategy == "combined_fundamental":
+        return {"results":[],"total":len(listings),"checked":0,"next_offset":None,"source":provider_name(),
+                "reason":"NOT VALIDATED — point-in-time news and fundamentals are unavailable."}
+    batch = listings[req.offset:req.offset + (1 if req.universe == "single" else 3)]
+    today = pd.Timestamp(today_in_india())
+    start = today - pd.DateOffset(years=req.years) if req.years else None
+    try:
+        benchmark = advanced_history("Nifty 50", "NSE", {"instrument_key":"NSE_INDEX|Nifty 50"}, req.years)
+    except (RuntimeError, OSError, ValueError):
+        benchmark = None
+
+    def evaluate(exchange, symbol, instrument):
+        try:
+            frame = advanced_history(symbol, exchange, instrument, req.years)
+            if frame.empty:
+                return {"symbol":symbol,"exchange":exchange,"error":"Historical candles unavailable."}
+            results = run_backtests(frame, benchmark, req, start)
+            if not results:
+                return {"symbol":symbol,"exchange":exchange,"error":"Insufficient completed sessions for 60/20/20 testing."}
+            if req.universe != "single":
+                for result in results:
+                    for split in result.get("splits", {}).values():
+                        for field in ("curve", "history", "monthly", "annual"):
+                            del split[field]
+            return {"symbol":symbol,"exchange":exchange,"from":str(frame.date.iloc[0])[:10],
+                    "through":str(frame.date.iloc[-1])[:10],"strategies":results}
+        except (RuntimeError, OSError, ValueError) as error:
+            return {"symbol":symbol,"exchange":exchange,"error":str(error) if "expired" in str(error) else "Historical data unavailable."}
+
+    reports = parallel_market(evaluate, batch)
+    if any("expired" in report.get("error", "") for report in reports):
+        raise HTTPException(401, f"Reconnect {provider_name()} to continue.")
+    offset = req.offset + len(batch)
+    return {"results":reports,"total":len(listings),"checked":len(batch),
+            "next_offset":offset if offset < len(listings) else None,"source":provider_name(),
+            "run_at":datetime.datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()}

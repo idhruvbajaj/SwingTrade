@@ -1,0 +1,422 @@
+(() => {
+  const $ = id => document.getElementById(id);
+  const names = {
+    early_reversal:'Early Bullish Reversal', confirmed_reversal:'Confirmed Bullish Reversal',
+    ema_pullback:'EMA 9/20 Trend Pullback', ema_reversal:'EMA 20/50 Trend Reversal',
+    divergence:'RSI and MACD Bullish Divergence', volume_breakout:'Volume Breakout',
+    high_win_pullback:'High Win-Rate Trend Pullback', combined_fundamental:'AI Combined Technical and Fundamental Strategy'
+  };
+  const money = value => value == null ? 'Not verified' : `₹${fmt(value)}`;
+  const rate = value => value == null ? 'Not verified' : `${fmt(value)}%`;
+  const value = data => escapeHtml(data == null ? 'Not verified' : fmt(data));
+  const grid = fields => `<div class="rows">${fields.map(([label,data]) => pair(label,data)).join('')}</div>`;
+  const dateTime = raw => {
+    if (!raw) return 'Time not verified';
+    const date = new Date(/^\d+$/.test(String(raw)) ? Number(raw) : raw);
+    return Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}) + ' IST' : String(raw);
+  };
+  const clear = element => element.replaceChildren();
+  let scanRun, backtestRun, detailRun;
+  const autoSessions = new Set();
+  const scans = $('reversal-results');
+  const status = $('reversal-status');
+  const details = $('advanced-scan-detail');
+  const limit = 10;
+
+  function shortlist(candidates) {
+    return [...candidates].sort((a,b) => b.technical - a.technical ||
+      (b.volume_score ?? 0) - (a.volume_score ?? 0) || a.symbol.localeCompare(b.symbol)).slice(0,limit);
+  }
+
+  function renderScan() {
+    const headings = '<th>Rank</th><th>Stock</th><th>LTP</th><th>Change %</th><th>RSI</th><th>MACD</th><th>Volume ratio</th><th>Technical /40</th><th>Fundamental /30</th><th>AI /100</th><th>Reversal stage</th><th>AI signal</th>';
+    scans.innerHTML = ['Early-stage bullish reversals', 'Confirmed bullish reversals'].map((title,index) => {
+      const entries = advancedShortlist.map((item,rank) => ({...item,rank:rank+1})).filter(item => (item.stage === 'Confirmed') === Boolean(index));
+      const rows = entries.map(item => `<tr><td>${item.rank}</td><th scope="row"><button type="button" class="advanced-candidate" data-rank="${item.rank - 1}">${value(item.symbol)} · ${value(item.exchange)}</button></th>
+        <td>${value(item.ltp == null ? '—' : money(item.ltp))}</td><td>${value(rate(item.change))}</td><td>${value(item.rsi)}</td><td>${value(item.macd)}</td><td>${value(item.volume_ratio == null ? null : fmt(item.volume_ratio)+'×')}</td>
+        <td>${value(item.technical)}</td><td>${value(item.fundamental)}</td><td>${value(item.ai_score)}</td><td>${value(item.stage)}</td><td>${value(item.signal)}</td></tr>`);
+      return `<h3>${title}</h3>${rows.length ? `<div class="scroll" tabindex="0" role="region" aria-label="${title}"><table><thead><tr>${headings}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="hint">No matches in this stage.</p>'}`;
+    }).join('') + '<p class="hint">Ranked by verified technical and volume readings. Change is close-to-close. Select a listing to check LTP, fundamentals and company news. Full AI scores remain unverified when data is missing.</p>';
+  }
+
+  const scanFields = ['scan-market','scan-turnover','scan-min-price','scan-min-candles'].map($);
+  async function startScan() {
+    if (isPagesPreview || scanRun || !requireScannerConnection()) return;
+    const invalid = scanFields.find(field => !field.checkValidity() || !field.value);
+    if (invalid) {
+      invalid.closest('details').open = true;
+      invalid.reportValidity();
+      return;
+    }
+    const params = {market:scanFields[0].value,min_turnover:scanFields[1].valueAsNumber,
+      min_price:scanFields[2].valueAsNumber,min_candles:scanFields[3].valueAsNumber};
+    const control = new AbortController();
+    scanRun = control;
+    detailRun?.abort();
+    advancedShortlist = [];
+    clear(scans);clear(details);
+    $('reversal-start').disabled = true;
+    $('reversal-stop').hidden = false;
+    for (const field of scanFields) field.disabled = true;
+    let offset = 0, checked = 0, unavailable = 0, total = 0, matched = 0;
+    status.textContent = 'Loading equity universe…';
+    try {
+      do {
+        const batch = await api('/api/scan/advanced',{...params,offset},control.signal);
+        if (control.signal.aborted) return;
+        checked += batch.checked; unavailable += batch.unavailable; total = batch.total; matched += batch.results.length;
+        advancedShortlist = shortlist([...advancedShortlist,...batch.results]);
+        renderScan();
+        status.textContent = `${batch.source} · ${checked}/${total} checked · ${matched} technical matches · ${unavailable} unavailable`;
+        offset = batch.next_offset;
+        if (offset !== null) await new Promise(resolve=>setTimeout(resolve,1000));
+        if (control.signal.aborted) return;
+      } while (offset !== null);
+      if (advancedShortlist.length) {
+        const work = advancedShortlist.slice();
+        let reviewed = 0;
+        status.textContent += ' · Checking shortlisted company data…';
+        const review = async () => {
+          while (work.length && !control.signal.aborted) {
+            const item = work.shift();
+            try {
+              const result = await api('/api/scan/advanced/detail', {symbol:item.symbol,exchange:item.exchange}, control.signal);
+              if (control.signal.aborted) return;
+              item.detail = result;
+              item.ltp = result.quote?.ltp;
+              reviewed++;
+              renderScan();
+            } catch {
+              if (control.signal.aborted) return;
+            }
+          }
+        };
+        await Promise.all([review(), review()]);
+        if (control.signal.aborted) return;
+        status.textContent = `${checked}/${total} checked · ${matched} technical matches · ${unavailable} unavailable · ${reviewed}/${advancedShortlist.length} shortlisted reports loaded`;
+      }
+      status.textContent += ` · Last scan ${dateTime(new Date().toISOString())}`;
+      status.textContent += matched === 0 ? '. NO QUALIFYING STOCKS in the available candles.'
+        : '. NO QUALIFYING STOCKS under full verification. Technical shortlist shown below.';
+      $('reversal-start').textContent = 'Refresh scan';
+    } catch (error) {
+      if (!control.signal.aborted) status.textContent = error.message;
+    } finally {
+      if (scanRun === control) {
+        scanRun = undefined;
+        $('reversal-start').disabled = false;
+        $('reversal-stop').hidden = true;
+        for (const field of scanFields) field.disabled = false;
+      }
+    }
+  }
+
+  function scheduleScan() {
+    if (isPagesPreview || !scannerBrokerConnected()) return;
+    const current = new Date();
+    const india = new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',hourCycle:'h23'}).formatToParts(current);
+    const parts = Object.fromEntries(india.map(part => [part.type,part.value]));
+    const day = `${parts.year}-${parts.month}-${parts.day}`;
+    const weekday = new Date(day + 'T12:00:00Z').getUTCDay();
+    const key = `${providerPicker.value}:${day}`;
+    if (weekday >= 1 && weekday <= 5 && Number(parts.hour) >= 18 && !autoSessions.has(key) && !scanRun) {
+      autoSessions.add(key);
+      startScan();
+    }
+  }
+
+  $('reversal-start').addEventListener('click', startScan);
+  $('reversal-stop').addEventListener('click', () => {
+    scanRun?.abort();
+    status.textContent += ' · Stopped. Results are partial.';
+  });
+  document.addEventListener('swingtrade:scanner-open', scheduleScan);
+  if (!isPagesPreview) setInterval(() => {
+    if (document.visibilityState === 'visible' && $('tab-scanner').getAttribute('aria-selected') === 'true') scheduleScan();
+  }, 60000);
+
+  scans.addEventListener('click', async event => {
+    const button = event.target.closest('.advanced-candidate');
+    if (!button || !requireScannerConnection()) return;
+    const item = advancedShortlist[Number(button.dataset.rank)];
+    if (!item) return;
+    detailRun?.abort();
+    const control = new AbortController();
+    detailRun = control;
+    details.textContent = 'Checking broker quote, fundamentals and recent news…';
+    try {
+      const report = item.detail ?? await api('/api/scan/advanced/detail',{symbol:item.symbol,exchange:item.exchange},control.signal);
+      if (control.signal.aborted) return;
+      if (report.quote?.ltp != null) {
+        item.ltp = report.quote.ltp;
+        renderScan();
+      }
+      const f = report.fundamentals ?? {};
+      details.innerHTML = `<section class="panel"><h3>${value(item.company)} · ${value(item.exchange)}:${value(item.symbol)}</h3>
+        <p class="hint">WATCHLIST · ${value(report.qualification)} · ${value(report.quote?.source)}</p>${grid([
+          ['Last traded price',money(report.quote?.ltp)],['Last trade time',dateTime(report.quote?.last_trade_time)],
+          ['Completed close',`${money(item.close)} · ${item.date}`],['Weekly trend',item.weekly_trend],
+          ['Daily trend',item.indicators.ema20 == null ? 'Not verified' : item.close > item.indicators.ema20 ? 'Above 20-day EMA' : 'At or below 20-day EMA'],
+          ['Stage',item.stage],['Support',money(item.support)],['Resistance',money(item.resistance)],
+          ['RSI',item.rsi],['MACD',item.macd],['Volume ratio',item.volume_ratio],['Nifty 50 relative (pp)',report.relative?.difference],
+          ...Object.entries(item.indicators).map(([key,val])=>[key.toUpperCase(),val])
+        ])}<h3>Company figures</h3>${grid([
+          ['Source',f.source ?? f.reason ?? 'Not verified'],['Period',f.period],['Revenue',f.revenue],['Net income',f.net_income],['EPS',f.eps],
+          ['ROE',f.roe == null ? null : rate(f.roe*100)],['ROCE',f.roce],['Debt/equity',f.debt_equity],['Cash flow',f.operating_cash_flow],
+          ['P/E',f.pe],['P/B',f.pb],['EV/EBITDA',f.ev_ebitda]
+        ])}<h3>Why it appeared</h3><ul>${item.reasons.map(reason=>`<li>${value(reason)}</li>`).join('')}</ul>
+        <h3>News and corporate actions</h3><p class="hint">News source: Upstox, up to seven days. Impact and independent confirmation are unverified.</p>
+        ${report.news?.length ? `<ul>${report.news.map(article=>`<li><strong>${value(article.heading)}</strong> · ${value(dateTime(article.published_time))} ${newsSource(article.article_link)}<p>${value(article.summary)}</p></li>`).join('')}</ul>` : '<p class="hint">No news was returned or verified.</p>'}
+        ${report.events?.events?.length ? `<ul>${report.events.events.map(event=>`<li>${value(event.date)} · ${value(event.name)} · ${value(report.events.source)}</li>`).join('')}</ul>` : ''}
+        <h3>Verification gaps</h3><ul>${report.gaps.map(gap=>`<li>${value(gap)}</li>`).join('')}</ul>
+        <button type="button" id="candidate-backtest">Backtest this signal</button></section>`;
+      $('candidate-backtest').addEventListener('click',()=>openReversalBacktest(item.symbol,item.exchange,
+        item.stage==='Confirmed'?'confirmed_reversal':'early_reversal'));
+      details.focus();
+    } catch (error) {
+      if (!control.signal.aborted) details.textContent = error.message;
+    }
+  });
+
+  const strategy = $('backtest-strategy');
+  for (const [id,name] of Object.entries(names)) strategy.add(new Option(name,id));
+  const universe = $('bt-universe');
+  const savedWatchlists = $('bt-saved-watchlist');
+  function populateWatchlists() {
+    savedWatchlists.replaceChildren(new Option('Choose a saved list',''));
+    try {
+      const lists = JSON.parse(localStorage.getItem('swingtrade.portfolio.v1'))?.lists ?? [];
+      for (const entry of lists) if (typeof entry.name === 'string' && Array.isArray(entry.symbols)) {
+        savedWatchlists.add(new Option(entry.name,entry.symbols.join(', ')));
+      }
+    } catch {}
+  }
+  savedWatchlists.addEventListener('change',()=>{
+    if (savedWatchlists.value) $('bt-watchlist').value=savedWatchlists.value;
+  });
+  function setUniverse() {
+    const single = universe.value === 'single', watch = universe.value === 'watchlist';
+    $('bt-symbol-field').hidden = $('bt-exchange-field').hidden = !single;
+    $('bsymbol').required = single;
+    $('bt-watchlist-field').hidden = !watch;
+    $('bt-watchlist').required = watch;
+    if (watch) populateWatchlists();
+    $('bt-market-field').hidden = universe.value !== 'all';
+  }
+  universe.addEventListener('change',setUniverse);
+  setUniverse();
+  const btForm = $('advanced-backtest-form'), output = $('btresult'), btStatus = $('bterr');
+  let csvRows = [];
+
+  function listingInput() {
+    if (universe.value === 'scanner') return advancedShortlist.map(({exchange,symbol})=>({exchange,symbol}));
+    if (universe.value === 'single') return [{exchange:$('bexchange').value,symbol:$('bsymbol').value.trim().toUpperCase()}];
+    if (universe.value !== 'watchlist') return [];
+    const entries = [...new Set($('bt-watchlist').value.trim().toUpperCase().split(/[\s,]+/).filter(Boolean))];
+    return entries.map(text => {
+      const [exchange,symbol] = text.includes(':') ? text.split(':') : ['NSE',text];
+      return {exchange,symbol};
+    });
+  }
+
+  const splitNames = {development:'Development · 60%',validation:'Validation · 20%',out_of_sample:'Out of sample · 20%'};
+  function splitGrid(stats, gross) {
+    return grid([['Trades',stats.trades],['Wins',stats.winning_trades],['Losses',stats.losing_trades],['Win rate',rate(stats.win_rate)],
+      ['Gross profit',money(stats.gross_profit)],[gross?'P&L before costs':'Net profit',money(stats.net_profit)],
+      ['Total return',rate(stats.return_pct)],['CAGR',rate(stats.cagr)],['Profit factor',stats.profit_factor],
+      ['Expectancy',money(stats.expectancy)],['Max drawdown',rate(stats.max_drawdown_pct)],['Average win',money(stats.average_win)],
+      ['Average loss',money(stats.average_loss)],['Avg holding (sessions)',stats.average_holding],['Win streak',stats.max_win_streak],
+      ['Loss streak',stats.max_loss_streak],['Nifty 50 return',rate(stats.benchmark_return)],['Open positions at split end',stats.open_positions]]);
+  }
+
+  function drawChart(canvas, points, metric) {
+    if (!points?.length || !canvas.getContext) return;
+    const bounds = canvas.getBoundingClientRect();
+    if (!bounds.width) return;
+    const dpr = window.devicePixelRatio || 1;
+    const width = bounds.width, height = bounds.height;
+    canvas.width = width*dpr; canvas.height = height*dpr;
+    const ctx = canvas.getContext('2d');
+    ctx.scale(dpr,dpr);
+    const data = points.map(row=>row[metric]);
+    const low = Math.min(...data), high = Math.max(...data);
+    ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    data.forEach((v,i) => {
+      const x = 4 + (width-8)*i / Math.max(1,data.length-1);
+      const y = 4 + (height-8)*(high===low?.5:(high-v)/(high-low));
+      if (i===0) ctx.moveTo(x,y); else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+  }
+
+  function renderSingle(report, params) {
+    const result = report.strategies ?? [];
+    if (!result.length) { output.textContent = report.error ?? 'No results returned.'; return; }
+    const qualifying = result.filter(row=>row.viable);
+    const holdout = row => row.splits.out_of_sample;
+    const leading = (sort) => qualifying.slice().sort(sort)[0]?.name ?? 'No validated strategy';
+    output.innerHTML = `<h3>${value(report.exchange)}:${value(report.symbol)}</h3>${grid([
+      ['Best risk-adjusted holdout',leading((a,b)=>b.score-a.score)],
+      ['Highest validated win rate',leading((a,b)=>holdout(b).win_rate-holdout(a).win_rate)],
+      ['Lowest validated drawdown',leading((a,b)=>holdout(a).max_drawdown_pct-holdout(b).max_drawdown_pct)],
+      ['Best validated profit factor',leading((a,b)=>factor(holdout(b).profit_factor)-factor(holdout(a).profit_factor))],
+      ['Candidate for paper trading',leading((a,b)=>b.score-a.score)]
+    ])}`;
+    for (const row of result) {
+      const wrapper = document.createElement('details');
+      wrapper.className = 'portfolio-box';
+      wrapper.open = result.length === 1;
+      wrapper.innerHTML = `<summary>${value(row.name)} · ${value(row.decision)}</summary>` +
+        (row.reason ? `<p>${value(row.reason)}</p>` : Object.entries(row.splits).map(([key,stats])=>
+          `<h3>${splitNames[key]}</h3>${splitGrid(stats,params.cost_bps==null)}`).join(''));
+      if (row.splits) {
+        const stats = holdout(row);
+        const timeSeries = document.createElement('div');
+        timeSeries.innerHTML = `<h3>Holdout equity</h3><canvas class="advanced-chart" role="img" aria-label="Holdout equity curve"></canvas>
+          <h3>Holdout drawdown</h3><canvas class="advanced-chart" role="img" aria-label="Holdout drawdown curve"></canvas>
+          <h3>Monthly P&L</h3>${grid(Object.entries(stats.monthly).map(([period,num])=>[period,money(num)]))}
+          <h3>Annual realised returns</h3>${grid(Object.entries(stats.annual).map(([period,num])=>[period,rate(num)]))}
+          <h3>Holdout market regimes</h3>${grid(Object.entries(stats.regimes ?? {}).map(([regime,data])=>[regime,`${data.trades} trades · ${rate(100*data.wins/data.trades)} win rate · ${money(data.net)} P&L`]))}`;
+        wrapper.append(timeSeries);
+        const charts = timeSeries.querySelectorAll('canvas');
+        const paint = () => { if (wrapper.open) { drawChart(charts[0],stats.curve,'equity'); drawChart(charts[1],stats.curve,'drawdown'); } };
+        wrapper.addEventListener('toggle',paint);
+        const rows = Object.entries(row.splits).flatMap(([split,data])=>data.history.map(trade => {
+          csvRows.push([report.exchange,report.symbol,row.name,split,trade.entry_date,trade.exit_date,trade.qty,trade.entry,trade.exit,trade.stop,trade.target,trade.reason,trade.gross,trade.costs,trade.net]);
+          return `<tr><td>${value(splitNames[split])}</td><td>${value(trade.entry_date)}</td><td>${value(trade.exit_date)}</td>
+          <td>${value(trade.qty)}</td><td>${value(money(trade.entry))}</td><td>${value(money(trade.exit))}</td><td>${value(money(trade.stop))}</td>
+          <td>${value(money(trade.target))}</td><td>${value(trade.reason)}</td><td>${value(money(trade.costs))}</td><td>${value(money(trade.net))}</td></tr>`;
+        }));
+        wrapper.insertAdjacentHTML('beforeend',`<h3>Trade history</h3>${rows.length ? `<div class="scroll" tabindex="0"><table><thead><tr><th>Split</th><th>Entry date</th><th>Exit date</th><th>Qty</th><th>Entry</th><th>Exit</th><th>Stop</th><th>Target</th><th>Exit reason</th><th>Costs</th><th>Net</th></tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p>No closed trades.</p>'}`);
+        output.append(wrapper);
+        paint();
+      } else output.append(wrapper);
+    }
+  }
+
+  const factor = val => val === '∞' ? Number.MAX_VALUE : val ?? -1;
+  function accumulate(summary,reports) {
+    for (const report of reports) for (const row of report.strategies ?? []) {
+      const existing = summary.get(row.strategy) ?? {name:row.name,symbols:0,viable:0,trades:0,scoreSum:0,winSum:0,ddSum:0};
+      const stats = row.splits?.out_of_sample;
+      existing.symbols++;
+      if (stats) {
+        existing.trades += stats.trades;
+        if (row.viable) {
+          existing.viable++; existing.scoreSum += row.score; existing.winSum += stats.win_rate;
+          existing.ddSum += stats.max_drawdown_pct;
+        }
+      }
+      summary.set(row.strategy,existing);
+      csvRows.push([report.exchange,report.symbol,row.name,row.decision,stats?.trades,stats?.win_rate,stats?.return_pct,stats?.max_drawdown_pct,stats?.profit_factor]);
+    }
+  }
+  function renderSummary(summary) {
+    const rows = [...summary.values()].sort((a,b)=>
+      (b.viable ? b.scoreSum/b.viable : -1)-(a.viable ? a.scoreSum/a.viable : -1));
+    output.innerHTML = '<h3>Strategy comparison</h3><p class="hint">Statistics aggregate independent listing tests. Average win rate and drawdown include qualifying listings only.</p>' +
+      (rows.length ? `<div class="scroll" tabindex="0"><table><thead><tr><th>Strategy</th><th>Listings</th><th>Qualified listings</th><th>Holdout trades</th><th>Avg win rate</th><th>Avg drawdown</th><th>Avg return/drawdown</th></tr></thead><tbody>${rows.map(row=>
+        `<tr><th scope="row">${value(row.name)}</th><td>${row.symbols}</td><td>${row.viable}</td><td>${row.trades}</td>
+        <td>${value(row.viable ? rate(row.winSum/row.viable) : null)}</td><td>${value(row.viable ? rate(row.ddSum/row.viable) : null)}</td><td>${value(row.viable ? row.scoreSum/row.viable : null)}</td></tr>`).join('')}</tbody></table></div>` : '<p>No validated data yet.</p>');
+  }
+
+  btForm.addEventListener('submit',async event=>{
+    event.preventDefault();
+    if (isPagesPreview || backtestRun) return;
+    const listings = listingInput();
+    if (['single','watchlist','scanner'].includes(universe.value) && (!listings.length || listings.length>100 ||
+      listings.some(row=>!['NSE','BSE'].includes(row.exchange) || !/^[A-Z0-9][A-Z0-9&._-]{0,23}$/.test(row.symbol)))) {
+      btStatus.textContent = universe.value === 'scanner' ? 'Run the scanner to collect a shortlist first.' : 'Enter 1–100 valid symbols.';
+      return;
+    }
+    const params = {strategy:strategy.value,universe:universe.value,listings,market:$('bt-market').value,
+      years:+$('lookback').value,capital:$('bt-capital').valueAsNumber,risk_percent:+$('bt-risk').value,
+      cost_bps:$('backtest-cost').value ? $('backtest-cost').valueAsNumber : null,
+      stop_percent:$('bt-stop').value ? $('bt-stop').valueAsNumber : null,atr_multiplier:$('bt-atr').valueAsNumber,
+      reward_risk:$('bt-rr').valueAsNumber,holding_days:$('bt-hold').valueAsNumber,max_positions:$('bt-positions').valueAsNumber,
+      max_drawdown:$('bt-drawdown').valueAsNumber};
+    const control = new AbortController();
+    backtestRun = control;
+    clear(output);
+    csvRows = [];
+    $('bt-download').hidden=true;
+    $('bt-stop-run').hidden=false;
+    $('btbtn').disabled=true;
+    btStatus.textContent = 'Loading broker candles…';
+    const summary = new Map();
+    const enabledFields = [...btForm.querySelectorAll('input,select')].filter(field=>!field.disabled);
+    for (const field of enabledFields) field.disabled=true;
+    const single = params.universe === 'single';
+    let checked=0, unavailable=0, offset=0, lastRun;
+    try {
+      do {
+        const batch = await api('/api/backtest/advanced',{...params,offset},control.signal);
+        if (control.signal.aborted) return;
+        if (batch.reason) { btStatus.textContent=batch.reason; return; }
+        lastRun=batch.run_at;
+        checked+=batch.checked; unavailable+=batch.results.filter(item=>item.error).length;
+        offset=batch.next_offset;
+        if (single && batch.results[0]) {
+          const report = batch.results[0];
+          renderSingle(report,params);
+          const priorIds = {confirmed_reversal:'bullish_reversal', high_win_pullback:'trend_pullback'};
+          for (const row of report.strategies ?? []) {
+            if (!priorIds[row.strategy] || !row.splits) continue;
+            document.dispatchEvent(new CustomEvent('swingtrade:backtest',{detail:{
+              strategy:priorIds[row.strategy],name:row.name,symbol:report.symbol,exchange:report.exchange,
+              validation:{verified:row.decision!=='NOT VALIDATED',holdout_start:row.splits.out_of_sample.curve[0]?.date,
+                out_of_sample:{trades:row.splits.out_of_sample.trades,win_rate:row.splits.out_of_sample.win_rate}}
+            }}));
+          }
+        }
+        if (!single) { accumulate(summary,batch.results); renderSummary(summary); }
+        btStatus.textContent=`${batch.source} · ${checked}/${batch.total} checked · ${unavailable} unavailable · ${params.cost_bps==null?'Gross preview, unvalidated':'Includes entered all-in costs'}`;
+        if (offset !== null) await new Promise(resolve=>setTimeout(resolve,750));
+        if (control.signal.aborted) return;
+      } while(offset!==null);
+      btStatus.textContent += ` · Run ${dateTime(lastRun)}`;
+      $('bt-download').hidden=!csvRows.length;
+      $('bt-download').dataset.single=String(single);
+      $('bt-download').dataset.params=JSON.stringify(params);
+      $('bt-download').dataset.run=lastRun;
+    } catch(error) {
+      if (!control.signal.aborted) btStatus.textContent=error.message;
+    } finally {
+      if (backtestRun===control) {
+        backtestRun=undefined;
+        $('btbtn').disabled=false;
+        $('bt-stop-run').hidden=true;
+        for (const field of enabledFields) field.disabled=false;
+      }
+    }
+  });
+  $('bt-stop-run').addEventListener('click',()=>{
+    backtestRun?.abort();
+    btStatus.textContent+=' · Stopped. Results are partial.';
+  });
+  $('bt-download').addEventListener('click',()=>{
+    const button=$('bt-download');
+    const headers = button.dataset.single==='true'
+      ? ['Exchange','Symbol','Strategy','Period','Entry date','Exit date','Quantity','Entry','Exit','Stop','Target','Exit reason','Gross','Costs','Net']
+      : ['Exchange','Symbol','Strategy','Decision','Holdout trades','Holdout win rate','Holdout return','Holdout drawdown','Holdout profit factor'];
+    const fields = [['Run timestamp',button.dataset.run],['Parameters',button.dataset.params],headers,...csvRows];
+    const escapeCell = value => {
+      const raw = String(value ?? '');
+      return '"' + (typeof value === 'string' && /^[=+@-]/.test(raw) ? "'" + raw : raw).replaceAll('"','""') + '"';
+    };
+    const url = URL.createObjectURL(new Blob([fields.map(row=>row.map(escapeCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href=url; link.download='swingtrade-backtest.csv'; link.click();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+
+  document.addEventListener('swingtrade:provider-change',()=>{
+    scanRun?.abort(); detailRun?.abort(); backtestRun?.abort();
+    advancedShortlist=[];
+    clear(scans);clear(details);clear(output);
+    status.textContent=btStatus.textContent='';
+    $('bt-download').hidden=true;
+  });
+})();

@@ -243,6 +243,11 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
   .tab.active { background:var(--broker-tint); color:var(--accent); border-color:var(--border); }
   .tab.active:hover:not(:disabled) { background:var(--broker-tint-hover); color:var(--accent); }
 }
+#scanner table th, #scanner table td { white-space:nowrap; }
+#scanner table td button, #scanner table th button { padding:6px 10px; width:auto; }
+#reversal-results h3, #btresult h3 { margin-top:18px; }
+#btresult .portfolio-box { border-top:1px solid var(--border); }
+.advanced-chart { width:100%; height:150px; display:block; margin:8px 0 16px; }
 </style></head><body>
 <header class="site-header">
   <div class="shell header-inner">
@@ -282,7 +287,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 </div>
 <div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
 <section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden">
-  <h2>Automatic bullish reversal scan</h2>
+  <h2>AI bullish reversal scanner</h2>
   <div id="scanner-connection" class="metric" hidden>
     <p id="scanner-connection-message" role="status"></p>
     <div class="action-row">
@@ -290,10 +295,17 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
       <button id="scanner-use-other" type="button" hidden></button>
     </div>
   </div>
-  <p class="hint">Checks current Nifty 50 stocks on NSE. A match reclaimed its 20-day EMA within the last three completed sessions with volume at least 1.2× average, positive momentum, and price above the 50-day SMA. These are technical signals.</p>
-  <div class="action-row"><button id="reversal-start" type="button">Scan Nifty 50</button><button id="reversal-stop" type="button" hidden>Stop scan</button></div>
+  <p class="hint">Screens broker-listed cash equities using completed daily and weekly candles. A full scan runs in batches. Automatic scanning starts after 6 p.m. IST on weekdays when this tab is visible and connected.</p>
+  <details class="portfolio-box"><summary>Scanner filters</summary><div class="formgrid">
+    <div><label for="scan-market">Market</label><select id="scan-market"><option value="BOTH">NSE and BSE</option><option>NSE</option><option>BSE</option></select></div>
+    <div><label for="scan-turnover">Minimum median daily turnover (₹)</label><input id="scan-turnover" type="number" min="0" max="1000000000000" value="5000000"></div>
+    <div><label for="scan-min-price">Minimum close (₹)</label><input id="scan-min-price" type="number" min="0" max="1000000" value="20"></div>
+    <div><label for="scan-min-candles">Minimum daily candles</label><input id="scan-min-candles" type="number" min="60" max="252" value="120"></div>
+  </div></details>
+  <div class="action-row"><button id="reversal-start" type="button">Scan equities</button><button id="reversal-stop" type="button" hidden>Stop scan</button></div>
   <p class="hint" id="reversal-status" role="status"></p>
-  <div class="scroll" id="reversal-results" role="region" aria-label="Bullish reversal matches" tabindex="0"></div>
+  <div id="reversal-results" aria-label="Bullish reversal matches"></div>
+  <div id="advanced-scan-detail" tabindex="-1"></div>
   <h3>Fast watchlist scan</h3>
   <p class="hint">Check up to 10 symbols for trend-pullback signals using completed daily candles. Results are research signals.</p>
   <form id="watchlist-form">
@@ -313,7 +325,34 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
     <p class="hint" id="evidence-status" role="status"></p><div id="evidence-results"></div>
   </details>
 </section>
-<section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden"><h2>Strategy backtest</h2><p class="hint">Tests the chosen signal with next-session entry, an ATR stop, a cost-adjusted 2:1 target, a 15-session time exit, and a chronological holdout. Open trades are excluded from closed-trade statistics.</p><form data-action="backtest"><div class="formgrid"><div><label for="backtest-strategy">Backtest strategy</label><select id="backtest-strategy"><option value="bullish_reversal">Bullish Reversal</option><option value="trend_pullback">High Win-Rate Trend Pullback</option></select></div><div><label for="bsymbol">Stock symbol</label><input id="bsymbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required value="SUZLON"></div><div><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div><div><label for="lookback">Lookback (calendar days)</label><select id="lookback"><option value="365">1 year</option><option value="730">2 years</option><option value="1095">3 years</option><option value="1800">5 years</option></select></div><div><label for="backtest-cost">Estimated costs per side (bps, optional)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include fees and slippage"></div></div><div class="action-row"><button id="btbtn" type="submit">Run backtest</button><div id="bterr" class="error" role="alert"></div></div></form><div id="btresult"></div></section>
+<section id="backtest" role="tabpanel" aria-labelledby="tab-backtest" class="panel hidden">
+  <h2>Advanced strategy backtest</h2>
+  <p class="hint">Uses completed candles, next-session entries and a chronological 60/20/20 split. Multi-stock results compare independent accounts per listing. Current constituents and available listings may introduce survivorship bias.</p>
+  <form id="advanced-backtest-form">
+    <div class="formgrid">
+      <div><label for="backtest-strategy">Strategy</label><select id="backtest-strategy"><option value="all">Compare all strategies</option></select></div>
+      <div><label for="bt-universe">Universe</label><select id="bt-universe"><option value="single">Individual stock</option><option value="watchlist">Watchlist</option><option value="scanner">Current scanner shortlist</option><option value="nifty50">Nifty 50</option><option value="nifty500">Nifty 500</option><option value="all">All eligible equities</option></select></div>
+      <div id="bt-symbol-field"><label for="bsymbol">Stock symbol</label><input id="bsymbol" maxlength="24" required value="SUZLON" autocomplete="off" autocapitalize="characters"></div>
+      <div id="bt-exchange-field"><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div>
+      <div id="bt-watchlist-field" hidden><label for="bt-watchlist">Watchlist symbols</label><input id="bt-watchlist" placeholder="NSE:INFY, BSE:TCS" maxlength="1500"><label for="bt-saved-watchlist">Load a saved watchlist</label><select id="bt-saved-watchlist"><option value="">Choose a saved list</option></select></div>
+      <div id="bt-market-field" hidden><label for="bt-market">Market</label><select id="bt-market"><option value="BOTH">NSE and BSE</option><option>NSE</option><option>BSE</option></select></div>
+      <div><label for="lookback">Historical period</label><select id="lookback"><option value="1">1 year</option><option value="2">2 years</option><option value="3">3 years</option><option value="5">5 years</option><option value="0">Maximum retrievable (up to five broker windows)</option></select></div>
+      <div><label for="bt-capital">Capital per listing (₹)</label><input id="bt-capital" type="number" min="1" max="1000000000" value="100000" required></div>
+      <div><label for="bt-risk">Risk per trade</label><select id="bt-risk"><option value=".5">0.5%</option><option value="1" selected>1%</option><option value="1.5">1.5%</option><option value="2">2%</option></select></div>
+      <div><label for="backtest-cost">Estimated all-in costs per side (bps)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include taxes, fees and slippage"></div>
+    </div>
+    <details class="portfolio-box"><summary>Execution settings</summary><div class="formgrid">
+      <div><label for="bt-stop">Fixed stop (%) · optional</label><input id="bt-stop" type="number" min=".01" max="99.99" step="any"></div>
+      <div><label for="bt-atr">ATR stop multiplier</label><input id="bt-atr" type="number" min=".01" max="20" step="any" value="2" required></div>
+      <div><label for="bt-rr">Reward to risk</label><input id="bt-rr" type="number" min=".1" max="20" step="any" value="2" required></div>
+      <div><label for="bt-hold">Max holding sessions</label><input id="bt-hold" type="number" min="1" max="252" value="15" required></div>
+      <div><label for="bt-positions">Max simultaneous positions per listing</label><input id="bt-positions" type="number" min="1" max="10" value="1" required></div>
+      <div><label for="bt-drawdown">Max qualifying drawdown (%)</label><input id="bt-drawdown" type="number" min=".01" max="100" step="any" value="15" required></div>
+    </div></details>
+    <div class="action-row"><button id="btbtn" type="submit">Start backtest</button><button id="bt-stop-run" type="button" hidden>Stop backtest</button><button id="bt-download" type="button" hidden>Download CSV</button></div>
+  </form>
+  <p class="hint" id="bterr" role="status"></p><div id="btresult"></div>
+</section>
 <section id="research" role="tabpanel" aria-labelledby="tab-research" class="panel hidden">
   <h2>Equity research</h2>
   <p class="hint">View a report with prices and technicals from your selected provider, plus Upstox fundamentals and company events when available.</p>
@@ -744,7 +783,7 @@ function renderResearchReport({analysis, evidence, company, symbol, exchange, di
     </section>`;
 }
 
-const actions = {single: analyse, backtest};
+const actions = {single: analyse};
 for (const form of document.querySelectorAll('[data-action]')) {
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -991,108 +1030,18 @@ async function renderPriceChart(points) {
     message.textContent = 'Chart unavailable. Quote and indicators are shown above and below.';
   }
 }
-async function backtest() {
-  const button = document.getElementById('btbtn');
-  const error = document.getElementById('bterr');
-  const output = document.getElementById('btresult');
-  const filters = {...selectedFilters(), strategy:document.getElementById('backtest-strategy').value};
-  const symbol = document.getElementById('bsymbol').value.trim().toUpperCase();
-  const exchange = document.getElementById('bexchange').value;
-
-  button.disabled = true;
-  button.textContent = 'Running backtest…';
-  output.replaceChildren();
-  error.textContent = '';
-  try {
-    const data = await api('/api/backtest', {...filters, symbol, exchange, lookback_days: +document.getElementById('lookback').value});
-    output.innerHTML = `<h3>${escapeHtml(data.strategy_name)}</h3><p class="hint">${escapeHtml(data.source ?? candleProviderLabel())}</p>${showValidation(data.validation)}`;
-    if (data.validation) document.dispatchEvent(new CustomEvent('swingtrade:backtest', {detail:{
-      strategy:filters.strategy, name:data.strategy_name, symbol, exchange, validation:data.validation}}));
-  } catch (failure) {
-    error.textContent = failure.message;
-  } finally {
-    button.disabled = false;
-    button.textContent = 'Run backtest';
-
-  }
-}
-const reversalStart = document.getElementById('reversal-start');
-const reversalStop = document.getElementById('reversal-stop');
-const reversalStatus = document.getElementById('reversal-status');
-const reversalResults = document.getElementById('reversal-results');
-let reversalRequest;
-const autoScanned = new Set();
-
-function maybeStartReversalScan() {
-  if (isPagesPreview || autoScanned.has(providerPicker.value) ||
-      document.getElementById('health').dataset.connected !== 'true') return;
-  autoScanned.add(providerPicker.value);
-  runReversalScan();
-}
-
-async function runReversalScan() {
-  if (isPagesPreview || reversalRequest || !requireScannerConnection()) return;
-  const controller = new AbortController();
-  reversalRequest = controller;
-  const matches = [];
-  let checked = 0, unavailable = 0, offset = 0, total = 50;
-  reversalStart.disabled = true;
-  reversalStop.hidden = false;
-  reversalResults.replaceChildren();
-  reversalStatus.textContent = 'Checking completed daily candles…';
-  try {
-    do {
-      const batch = await api('/api/scan/reversals', {offset}, controller.signal);
-      if (controller.signal.aborted) return;
-      checked += batch.checked;
-      unavailable += batch.unavailable;
-      total = batch.total;
-      matches.push(...batch.matches);
-      offset = batch.next_offset;
-      const rows = matches.slice().sort((a,b) => b.signal_date.localeCompare(a.signal_date) || b.volume_multiple - a.volume_multiple)
-        .map(item => `<tr><th scope="row">${escapeHtml(item.symbol)}</th><td>${escapeHtml(item.signal_date)}</td>
-          <td>₹${fmt(item.close)} · ${escapeHtml(item.close_date)}</td><td>${fmt(item.rsi)}</td><td>${fmt(item.volume_multiple)}×</td>
-          <td><button type="button" class="reversal-backtest" data-symbol="${escapeHtml(item.symbol)}">Backtest</button></td></tr>`);
-      reversalResults.innerHTML = rows.length ? `<table><thead><tr><th>Stock</th><th>Signal date</th><th>Completed close</th><th>Signal RSI</th><th>Volume</th><th>Test</th></tr></thead><tbody>${rows.join('')}</tbody></table>` : '';
-      reversalStatus.textContent = `${batch.source} · ${checked}/${total} checked · ${matches.length} matches${unavailable ? ` · ${unavailable} unavailable` : ''}`;
-    } while (offset !== null);
-    if (!matches.length) reversalStatus.textContent += unavailable === total
-      ? '. No price history was available. Check your broker connection and try again.'
-      : '. No bullish reversals matched in the available candles.';
-  } catch (error) {
-    if (!controller.signal.aborted) reversalStatus.textContent = error.message;
-  } finally {
-    if (reversalRequest === controller) {
-      reversalRequest = undefined;
-      reversalStart.disabled = false;
-      reversalStop.hidden = true;
-    }
-  }
-}
-
-reversalStart.addEventListener('click', runReversalScan);
-reversalStop.addEventListener('click', () => {
-  reversalRequest?.abort();
-  reversalStatus.textContent += ' · Stopped';
-});
-document.addEventListener('swingtrade:provider-change', () => {
-  reversalRequest?.abort();
-  reversalRequest = undefined;
-  reversalStart.disabled = false;
-  reversalStop.hidden = true;
-  reversalResults.replaceChildren();
-  reversalStatus.textContent = '';
-  autoScanned.delete(providerPicker.value);
-  if (document.getElementById('tab-scanner').getAttribute('aria-selected') === 'true') maybeStartReversalScan();
-});
-reversalResults.addEventListener('click', event => {
-  const button = event.target.closest('.reversal-backtest');
-  if (!button) return;
-  document.getElementById('bsymbol').value = button.dataset.symbol;
-  document.getElementById('bexchange').value = 'NSE';
-  document.getElementById('backtest-strategy').value = 'bullish_reversal';
+let advancedShortlist = [];
+function openReversalBacktest(symbol, exchange, strategy) {
+  document.getElementById('bt-universe').value = 'single';
+  document.getElementById('bt-universe').dispatchEvent(new Event('change'));
+  document.getElementById('bsymbol').value = symbol;
+  document.getElementById('bexchange').value = exchange;
+  document.getElementById('backtest-strategy').value = strategy;
   showTab(document.getElementById('tab-backtest'), true);
-});
+}
+function maybeStartReversalScan() {
+  document.dispatchEvent(new Event('swingtrade:scanner-open'));
+}
 
 const watchlistForm = document.getElementById('watchlist-form');
 const watchlistInput = document.getElementById('watchlist-symbols');
@@ -1175,4 +1124,4 @@ if (isPagesPreview) {
   refreshBrokerHealth();
   if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
 }
-</script><script defer src="static/portfolio.js"></script></body></html>
+</script><script defer src="static/portfolio.js"></script><script defer src="static/advanced-tools.js"></script></body></html>

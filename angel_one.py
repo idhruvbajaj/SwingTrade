@@ -136,13 +136,13 @@ def instrument_token(exchange, symbol, instrument):
     return instruments().get((exchange, symbol.upper()))
 
 
-def candles(token, exchange, symbol_token, timeout, *, days=1900):
+def candles(token, exchange, symbol_token, timeout, *, days=1900, end_date=None):
     global _last_candle
     # SmartAPI allows three candle requests per second per client.
     with CANDLE_LOCK:
         time.sleep(max(0, _last_candle + 0.36 - time.monotonic()))
         _last_candle = time.monotonic()
-    now = dt.datetime.now(INDIA)
+    now = dt.datetime.combine(end_date, dt.time(23, 59), INDIA) if end_date else dt.datetime.now(INDIA)
     start = (now - dt.timedelta(days=days)).replace(hour=0, minute=0)
     return post("/rest/secure/angelbroking/historical/v1/getCandleData", {
         "exchange": exchange, "symboltoken": symbol_token, "interval": "ONE_DAY",
