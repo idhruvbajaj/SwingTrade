@@ -246,20 +246,9 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 #scanner table th, #scanner table td { white-space:nowrap; }
 #scanner table td button, #scanner table th button { padding:6px 10px; width:auto; }
 #reversal-results h3, #btresult h3 { margin-top:18px; }
-#scanner .verification-status { white-space:normal; min-width:16rem; }
-#scanner .verification-error { display:block; margin-top:.35rem; overflow-wrap:anywhere; }
-#reversal-results .scan-label { display:none; }
-@media (max-width:700px) {
-  #reversal-results .scan-table, #reversal-results .scan-table tbody { display:block; width:100%; min-width:0; }
-  #reversal-results .scan-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
-  #reversal-results .scan-table tr { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr);
-    gap:.5rem .75rem; border:1px solid var(--border); border-radius:.75rem; margin-bottom:.75rem; padding:.75rem; }
-  #reversal-results .scan-table :is(th,td) { border:0; min-width:0; padding:0; white-space:normal; }
-  #reversal-results .scan-table .scan-wide { grid-column:1/-1; }
-  #reversal-results .scan-table .scan-component { display:none; }
-  #reversal-results .scan-table .scan-label { display:block; }
-  #reversal-results .scan-table button { width:100%; }
-}
+#reversal-results .scan-table { min-width:75rem; }
+#reversal-results .scan-table :is(th,td) { white-space:nowrap; }
+#scanner .scan-report-source { overflow-wrap:anywhere; }
 #btresult .portfolio-box { border-top:1px solid var(--border); }
 .advanced-chart { width:100%; height:150px; display:block; margin:8px 0 16px; }
 </style></head><body>
@@ -314,9 +303,12 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
     <div><label for="scan-market">Market</label><select id="scan-market"><option value="BOTH">NSE and BSE</option><option>NSE</option><option>BSE</option></select></div>
     <div><label for="scan-turnover">Minimum median daily turnover (₹)</label><input id="scan-turnover" type="number" min="0" max="1000000000000" value="5000000"></div>
     <div><label for="scan-min-price">Minimum close (₹)</label><input id="scan-min-price" type="number" min="0" max="1000000" value="20"></div>
-    <div><label for="scan-min-candles">Minimum daily candles</label><input id="scan-min-candles" type="number" min="60" max="252" value="120"></div>
+    <div><label for="scan-min-candles">Minimum daily candles</label><input id="scan-min-candles" type="number" min="200" max="252" value="200"></div>
+    <div><label for="scan-capital">Trading capital (₹)</label><input id="scan-capital" type="number" min="1" max="1000000000" step="any" value="100000"></div>
+    <div><label for="scan-risk">Capital risk per trade (%)</label><input id="scan-risk" type="number" min=".01" max="5" step="any" value="1"></div>
+    <div><label for="scan-cost">Estimated round-trip costs (bps)</label><input id="scan-cost" type="number" min="0" max="500" step="any" value="25"></div>
   </div></details>
-  <div class="action-row"><button id="reversal-start" type="button">Scan equities</button><button id="reversal-stop" type="button" hidden>Stop scan</button></div>
+  <div class="action-row"><button id="reversal-start" type="button">START SCAN</button><button id="reversal-stop" type="button" hidden>Stop scan</button></div>
   <p class="hint" id="reversal-status" role="status"></p>
   <div id="scanner-setup-issues" hidden></div>
   <div id="reversal-results" aria-label="Bullish reversal matches"></div>

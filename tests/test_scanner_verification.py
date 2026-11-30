@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import scanner_verification as scanner
+from scanner_research import QUESTIONS
 
 
 class VerificationTest(unittest.TestCase):
@@ -40,6 +41,9 @@ class VerificationTest(unittest.TestCase):
             "news": {"reason": "A filing", "evidence_ids": ["news.99"]},
             "risks": ["Test risk"],
             "missing_information": [],
+            "decision":"NO TRADE", "business_health":"unclear", "thesis":"Historical quote alone is insufficient.",
+            "answers": {key:{"reason":"Unavailable","evidence_ids":["technical.daily"]} for key in QUESTIONS},
+            "event_assessments": [],
         })}}]}
         result = scanner.ai_review({"symbol": "TEST", "exchange": "NSE"}, self.checks)
         self.assertFalse(result["evidence"])

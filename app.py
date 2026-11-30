@@ -6,7 +6,7 @@ from functools import lru_cache
 from contextvars import copy_context
 from zoneinfo import ZoneInfo
 from strategy import NAMES, bullish_reversal, prepare, reversal_checks, signal_mask, validation
-from advanced import RULES as ADVANCED_RULES, run_backtests, scan_candidate
+from advanced import RULES as ADVANCED_RULES, run_backtests
 import os, math, json, datetime, time, re
 from typing import Optional, List, Literal
 from contextvars import ContextVar
@@ -23,6 +23,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 import angel_one
 import scanner_verification as verification
+import scanner_research as scanner_research
 
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 app = FastAPI(title="SwingTrade AI — Upstox Edition", version="4.0.0")
@@ -1208,6 +1209,15 @@ class AdvancedScanRequest(BaseModel):
     min_candles: int = Field(default=120, ge=60, le=252)
 
 
+class ScannerResearchRequest(ListingRequest):
+    min_turnover: float = Field(default=5_000_000, ge=0, le=1e12)
+    min_price: float = Field(default=20, ge=0, le=1e6)
+    capital: float = Field(default=100_000, ge=1, le=1e9)
+    risk_percent: float = Field(default=1, gt=0, le=5)
+    cost_bps: float = Field(default=25, ge=0, le=500)
+
+
+
 class AdvancedBacktestRequest(BaseModel):
     offset: int = Field(default=0, ge=0)
     strategy: str = "all"
@@ -1288,17 +1298,19 @@ def screen_listing(provider, session_key, india_day, completed_today, key, excha
         if "expired" in message or "not connected" in message:
             raise HTTPException(401, f"Reconnect {provider} to continue.") from error
         raise
-    if len(candles) < history or (india_day - candles.date.iloc[-1].date()).days > 8:
+    if len(candles) < max(history, 200) or (india_day - candles.date.iloc[-1].date()).days > 7:
         return {"unavailable": True}
-    # These are the same filters used by scan_candidate, applied before building all indicators.
+    # Apply listing filters before structural analysis.
     recent = candles.tail(20)
     if recent.close.iloc[-1] < price or (recent.close * recent.volume).median() < turnover:
         return {}
-    settings = AdvancedScanRequest(min_price=price, min_turnover=turnover, min_candles=history)
-    result = scan_candidate(candles, settings)
-    if result:
-        result.update({"symbol": symbol, "exchange": exchange, "company": name})
-    return {"result": result}
+    bars = prepare(candles.tail(252))
+    structure = scanner_research.price_structure(bars, financial_number)
+    structure.update(close=float(bars.close.iloc[-1]), above_ema20=bool(bars.close.iloc[-1] > bars.ema20.iloc[-1]))
+    phase = scanner_research.stage(structure, {})
+    if phase in (None, "FAILED"):
+        return {}
+    return {"result":{"symbol":symbol,"exchange":exchange,"company":name,"stage":phase}}
 
 
 @app.post("/api/scan/advanced")
@@ -1336,7 +1348,7 @@ def advanced_scan(req: AdvancedScanRequest):
     if not os.getenv("SCANNER_NEWS_URL", "").strip():
         setup_issues.append("SCANNER_NEWS_URL is missing. Full 90-day media, investor-relations and regulator coverage is unavailable.")
     if not os.getenv("SCANNER_FILINGS_URL", "").strip():
-        setup_issues.append("SCANNER_FILINGS_URL is missing. The quarterly EPS fallback is unavailable.")
+        setup_issues.append("SCANNER_FILINGS_URL is missing. Required governance and supplemental financial filings cannot be verified.")
     return {"results": [row["result"] for row in result if row.get("result")],
             "setup_issues": setup_issues,
             "checked": len(batch), "total": len(universe), "unavailable": sum(bool(row.get("unavailable")) for row in result),
@@ -1344,7 +1356,7 @@ def advanced_scan(req: AdvancedScanRequest):
 
 
 @app.post("/api/scan/advanced/detail")
-def advanced_scan_detail(req: ListingRequest):
+def advanced_scan_detail(req: ScannerResearchRequest):
     universe = scanner_universe(today_in_india())
     instrument = universe.get((req.exchange, req.symbol))
     if not instrument:
@@ -1402,7 +1414,8 @@ def advanced_scan_detail(req: ListingRequest):
                              {"instrument_key": instrument_key}, timeout=8)
         row = next((row for row in payload["data"].values() if row.get("instrument_token") == instrument_key), {})
         return {"ltp": financial_number(row.get("last_price")), "last_trade_time": row.get("last_trade_time"),
-                "quote_time": row.get("timestamp"), "source": "Upstox Full Market Quotes V3"}
+                "quote_time": row.get("timestamp"), "previous_close": financial_number(row.get("prev_close_price")),
+                "source": "Upstox Full Market Quotes V3"}
 
     nse_symbol = req.symbol.upper() if listing["exchange"] == "NSE" else next(
         (symbol for (exchange, symbol), item in universe.items()
@@ -1440,7 +1453,9 @@ def advanced_scan_detail(req: ListingRequest):
     except (ValueError, AttributeError):
         sector_index = None
         market["issues"].append(verification.issue("sector_index", "Scanner configuration", "SCANNER_SECTOR_INDICES must be a JSON object", "error"))
-    for field, index in (("market", "Nifty 50" if listing["exchange"] == "NSE" else "SENSEX"), ("sector", sector_index)):
+    daily = checks["technical"]["evidence"].get("daily", {})
+    stock_closes = daily.get("relative_closes", {})
+    for field, index in (("nifty", "Nifty 50"), ("sector", sector_index)):
         if not index:
             market["issues"].append(verification.issue(field, source, f"No configured benchmark for sector {sector or 'unknown'}"))
             continue
@@ -1448,11 +1463,15 @@ def advanced_scan_detail(req: ListingRequest):
         try:
             if not isinstance(index, str) or not re.fullmatch(r"[A-Za-z0-9 &._-]{1,60}", index):
                 raise ValueError("Configured benchmark is not an index name")
-            closes = cached_candles(index, segment[:3], {"instrument_key": f"{segment}|{index}"}, 75).tail(20)
-            if len(closes) < 20 or (today - closes.date.iloc[-1].date()).days > 7:
+            closes = cached_candles(index, segment[:3], {"instrument_key": f"{segment}|{index}"}, 75).tail(32)
+            if len(closes) < 21 or (today - closes.date.iloc[-1].date()).days > 7:
                 raise ValueError("Insufficient recent completed benchmark candles")
+            bench = {str(row.date.date()):float(row.close) for row in closes.itertuples()}
+            relative = scanner_research.relative_strength(stock_closes, bench)
             market.update({f"{field}_index": index, f"{field}_as_of": str(closes.date.iloc[-1].date()),
-                           f"{field}_up": bool(closes.close.iloc[-1] > closes.close.mean())})
+                           f"{field}_relative_pp":relative})
+            if relative is None:
+                market["issues"].append(verification.issue(field, source, "21 matched closing sessions are unavailable"))
         except verification.SOURCE_ERRORS as error:
             market["issues"].append(verification.issue(field, f"{source} / {index}", error))
     quote = checks.pop("quote")
@@ -1461,6 +1480,8 @@ def advanced_scan_detail(req: ListingRequest):
         if quote.get(field) is None:
             quote_issues.append(verification.issue(field, provider_name(), "Listing quote field missing"))
     stamp = quote.get("last_trade_time")
+    quote["price_kind"] = "Last broker trade · feed latency unknown"
+    quote["usable_for_entry"] = False
     if stamp is not None:
         try:
             quote_time = (datetime.datetime.fromtimestamp(int(stamp) / 1000, datetime.timezone.utc)
@@ -1472,26 +1493,45 @@ def advanced_scan_detail(req: ListingRequest):
                 quote_issues.append(verification.issue("last_trade_time", quote.get("source"), f"Last trade was {quote_time.isoformat()}", "stale"))
             elif (quote_time - now).total_seconds() > 300:
                 raise ValueError("Trade timestamp is in the future")
+            age = (now - quote_time).total_seconds()
+            if 0 <= age <= 120:
+                quote["usable_for_entry"] = True
+                quote["price_kind"] = "Recent broker trade"
+            elif (daily.get("as_of") == str(quote_time.astimezone(now.tzinfo).date())
+                  and daily.get("close") and quote.get("ltp") == daily["close"]):
+                quote["usable_for_entry"] = True
+                quote["price_kind"] = "Verified completed close · entry conditional on next session"
+            elif age > 120:
+                quote["price_kind"] = "Older broker trade · live entry unavailable"
         except verification.SOURCE_ERRORS as error:
             quote_issues.append(verification.issue("last_trade_time", quote.get("source"), error, "error"))
-    checks["ai"] = verification.ai_review(listing, checks)
-    daily = checks["technical"]["evidence"].get("daily", {})
-    weekly = checks["technical"]["evidence"].get("weekly", {})
-    technical_score = 5 * sum((daily.get("higher_low") is True, daily.get("bullish_divergence") is True,
-        daily.get("breakout") is True, daily.get("above_ema20") is True, daily.get("macd_positive") is True,
-        daily.get("rsi_bullish") is True, weekly.get("above_ema20") is True, daily.get("above_ema50") is True))
-    volume_ratio = daily.get("volume_ratio")
-    volume_score = min(10, round(volume_ratio * 5, 1)) if volume_ratio is not None else None
-    if any(problem["kind"] == "stale" for problem in checks["technical"]["issues"]):
-        technical_score, volume_score = 0, None
-    scores = verification.ranking(technical_score, volume_score, checks, market)
-    report = {**listing, "quote": quote, "quote_issues": quote_issues, "checks": checks, "scores": scores, "market": market,
-              "checked_at": now.isoformat(), "qualification": verification.status(checks | {"quote": {"evidence": quote.get("ltp"), "issues": quote_issues}})}
+    ltp = quote.get("ltp")
+    if ltp is not None and ltp > 0:
+        quote["change_pct"] = scanner_research.ratio_change(ltp, quote.get("previous_close"))
+    elif daily.get("close"):
+        quote.update({"ltp":daily["close"],"last_trade_time":daily.get("as_of"),
+                      "price_kind":"Completed daily close · quote unavailable","source":source,
+                      "change_pct":scanner_research.ratio_change(daily["close"],daily.get("previous_close"))})
+    checks["ai"] = verification.ai_review({**listing,"company":instrument.get("name")}, checks, market, quote)
+    score = scanner_research.quality(checks, market)
+    overall = verification.status(checks | {"quote":{"evidence":ltp,"issues":quote_issues},
+                                           "benchmarks":{"evidence":market.get("nifty_relative_pp") is not None
+                                                       and market.get("sector_relative_pp") is not None,"issues":market["issues"]}})
+    labels = {verification.VERIFIED:"FULLY VERIFIED – Technical, fundamental and material news checks completed.",
+              verification.PARTIAL:"PARTIALLY VERIFIED – Some required information unavailable.",
+              verification.MISSING:"NOT VERIFIED – Insufficient evidence to make a reliable recommendation.",
+              verification.STALE:"NOT VERIFIED – Required evidence is outdated.",
+              verification.FAILED:"VERIFICATION FAILED – Data retrieval or AI processing error."}
+    report = {**listing, "quote":quote,"quote_issues":quote_issues,"checks":checks,"scores":score,"market":market,
+              "checked_at":now.isoformat(),"qualification":labels[overall],"fully_verified":overall == verification.VERIFIED}
+    report["recommendation"] = scanner_research.decide(report, req)
     try:
         verification.store_report(report, provider_name())
     except (OSError, verification.sqlite3.Error) as error:
         checks["ai"]["issues"].append(verification.issue("report_storage", "Scanner report database", error, "error"))
-        report["qualification"] = verification.FAILED
+        report["qualification"] = labels[verification.FAILED]
+        report["fully_verified"] = False
+        report["recommendation"] = scanner_research.decide(report, req)
     return report
 
 

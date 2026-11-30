@@ -22,13 +22,15 @@
   const status = $('reversal-status');
   const details = $('advanced-scan-detail');
   const limit = 10;
+  let rejectedReports = [];
+  let researchSettings = {};
 
   function shortlist(candidates) {
     return [...candidates].sort((a,b) => (b.score?.total ?? 0) - (a.score?.total ?? 0) ||
-      b.technical - a.technical || a.symbol.localeCompare(b.symbol) || a.exchange.localeCompare(b.exchange)).slice(0,limit);
+      (b.score?.technical ?? 0) - (a.score?.technical ?? 0) || a.symbol.localeCompare(b.symbol) || a.exchange.localeCompare(b.exchange)).slice(0,limit);
   }
 
-  const failed = 'VERIFICATION FAILED – API OR AI PROCESSING ERROR.';
+  const failed = 'VERIFICATION FAILED – Data retrieval or AI processing error.';
   const checkLabel = check => !check ? 'Unavailable' :
     check.issues.some(issue => issue.kind === 'error') ? 'Failed' :
     check.issues.some(issue => issue.kind === 'stale') ? 'Outdated' :
@@ -40,30 +42,43 @@
   }
 
   function renderScan() {
-    const headings = '<th>Rank</th><th>Stock</th><th>Latest price / time</th><th>Technical /40</th><th>Fundamental /30</th><th>Volume /10</th><th>News /10</th><th>Market &amp; sector /10</th><th>Rank /100</th><th>Verification status</th><th>Checks</th><th>Report</th>';
-    scans.innerHTML = ['Early-stage bullish reversals', 'Confirmed bullish reversals'].map((title,index) => {
-      const entries = advancedShortlist.map((item,rank) => ({...item,rank:rank+1})).filter(item => (item.stage === 'Confirmed') === Boolean(index));
-      const rows = entries.map(item => {
-        const quote = item.detail?.quote;
-        const issues = verificationIssues(item.detail);
-        const problem = issues.find(issue => issue.kind === 'error') ?? issues[0];
-        const reason = item.detailError ?? (problem ? `${problem.source}: ${problem.error}` : null);
-        return `<tr><td><span class="scan-label hint">Rank</span>${item.rank}</td><th scope="row">${value(item.exchange)}:${value(item.symbol)}</th>
-          <td><span class="scan-label hint">Last trade</span>${value(money(quote?.ltp))} · ${value(dateTime(quote?.last_trade_time))}</td>
-          ${['technical','fundamental','volume','news','market_sector'].map(key => `<td class="scan-component">${value(item.score?.[key])}</td>`).join('')}
-          <td><span class="scan-label hint">Score /100</span>${value(item.score?.total)}</td>
-          <td class="scan-wide verification-status">${value(item.detail?.qualification ?? failed)}
-            ${reason ? `<small class="verification-error">${value(reason)}</small>` : ''}</td>
-          <td class="scan-wide">${[['Technical','technical'],['Fundamental','fundamental'],['News','news'],['AI','ai']]
-            .map(([label,key]) => `${label} ${checkLabel(item.detail?.checks[key])}`).join('<br>')}</td>
-          <td class="scan-wide"><button type="button" class="advanced-candidate" data-rank="${item.rank - 1}">VIEW VERIFICATION REPORT</button></td></tr>`;
-      });
-      return `<h3>${title}</h3>${rows.length ? `<div class="scroll" tabindex="0" role="region" aria-label="${title}"><table class="scan-table"><thead><tr>${headings}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '<p class="hint">No matches in this stage.</p>'}`;
+    const examinationOpen = scans.querySelector('.scan-rejected')?.open;
+    const headings = ['Rank','Stock','LTP','Change %','Technical /35','Fundamental /30','Reversal stage',
+      'AI decision','Entry','Stop-loss','Target 1','Reward/risk','Verification'].map(label=>`<th scope="col">${label}</th>`).join('');
+    const button = (item, index, rejected=false) => `<button type="button" class="advanced-candidate"
+      data-rank="${index}" data-list="${rejected ? 'rejected' : 'qualified'}">${value(item.exchange)}:${value(item.symbol)}</button>`;
+    scans.innerHTML = ['EARLY-STAGE BULLISH OPPORTUNITIES','CONFIRMED BULLISH REVERSALS'].map((title,index)=>{
+      const rows = advancedShortlist.map((item,rank)=>({item,rank})).filter(({item})=>
+        (item.detail.recommendation.stage === 'CONFIRMED') === Boolean(index)).map(({item,rank})=>{
+        const {quote,recommendation,qualification}=item.detail;
+        const plan = recommendation.plan;
+        return `<tr><td>${rank+1}</td><th scope="row">${button(item,rank)}</th>
+          <td>${value(money(quote.ltp))}</td><td>${value(rate(quote.change_pct))}</td>
+          <td>${value(item.score.technical)}</td><td>${value(item.score.fundamental)}</td>
+          <td>${value(recommendation.stage)}</td><td>${value(recommendation.decision)}</td>
+          <td>${plan ? value(plan.entry_low === plan.entry_high ? money(plan.entry_low) : `${money(plan.entry_low)}–${money(plan.entry_high)}`) : '—'}</td>
+          <td>${plan ? value(money(plan.stop)) : '—'}</td><td>${plan ? value(money(plan.target1)) : '—'}</td>
+          <td>${plan ? value(plan.reward_risk) + ':1' : '—'}</td><td>${value(qualification)}</td></tr>`;
+      }).join('');
+      return `<h3>${title}</h3>${rows ? `<div class="scroll" tabindex="0" role="region" aria-label="${title}">
+        <table class="scan-table"><thead><tr>${headings}</tr></thead><tbody>${rows}</tbody></table></div>` : '<p class="hint">No qualifying stocks in this stage.</p>'}`;
     }).join('');
+    if (!advancedShortlist.length && (!scanProgress || scanProgress.complete)) {
+      scans.insertAdjacentHTML('afterbegin','<p><strong>NO QUALIFYING STOCKS</strong></p>');
+    }
+    if (rejectedReports.length) {
+      scans.insertAdjacentHTML('beforeend',`<details class="portfolio-box scan-rejected" ${examinationOpen ? 'open' : ''}>
+        <summary>Recent candidates that did not qualify</summary><ul>${rejectedReports.map((item,i)=>{
+          const problem = verificationIssues(item.detail).find(issue=>issue.kind==='error');
+          const reason = item.detailError ?? (problem ? `${problem.source} · ${problem.error}` : item.detail?.recommendation.reason);
+          return `<li class="scan-report-source">${button(item,i,true)} · ${value(item.detail?.recommendation.decision ?? 'NO TRADE')}
+            · ${value(item.detail?.qualification ?? failed)}<p class="hint">${value(reason)}</p></li>`;
+        }).join('')}</ul></details>`);
+    }
   }
 
   let scanProgress;
-  const scanFields = ['scan-market','scan-turnover','scan-min-price','scan-min-candles'].map($);
+  const scanFields = ['scan-market','scan-turnover','scan-min-price','scan-min-candles','scan-capital','scan-risk','scan-cost'].map($);
   async function startScan() {
     if (isPagesPreview || scanRun || !requireScannerConnection()) return;
     const invalid = scanFields.find(field => !field.checkValidity() || !field.value);
@@ -74,15 +89,18 @@
     }
     const params = {market:scanFields[0].value,min_turnover:scanFields[1].valueAsNumber,
       min_price:scanFields[2].valueAsNumber,min_candles:scanFields[3].valueAsNumber};
+    researchSettings = {min_turnover:params.min_turnover,min_price:params.min_price,
+      capital:scanFields[4].valueAsNumber,risk_percent:scanFields[5].valueAsNumber,cost_bps:scanFields[6].valueAsNumber};
     const control = new AbortController();
     scanRun = control;
     detailRun?.abort();
     const snapshot = indiaScanTime();
-    const identity = JSON.stringify([providerPicker.value, params, snapshot.day, snapshot.hour >= 18]);
+    const identity = JSON.stringify([providerPicker.value, params, researchSettings, snapshot.day, snapshot.hour >= 18]);
     if (!scanProgress || scanProgress.identity !== identity) {
       scanProgress = {identity, offset:0, checked:0, unavailable:0, total:0,
         matched:0, reviewed:0, queue:[], complete:false};
       advancedShortlist = [];
+      rejectedReports = [];
       clear(scans);
       clear(details);
       $('scanner-setup-issues').hidden = true;
@@ -103,7 +121,7 @@
         const item = progress.queue.shift();
         const work = (async () => {
           try {
-            item.detail = await api('/api/scan/advanced/detail', {symbol:item.symbol,exchange:item.exchange}, control.signal);
+            item.detail = await api('/api/scan/advanced/detail', {symbol:item.symbol,exchange:item.exchange,...researchSettings}, control.signal);
             control.signal.throwIfAborted();
             item.score = item.detail.scores;
           } catch (error) {
@@ -115,7 +133,8 @@
           }
           progress.reviewed++;
           if (!control.signal.aborted) {
-            advancedShortlist = shortlist([...advancedShortlist,item]);
+            if (item.detail?.recommendation.qualified) advancedShortlist = shortlist([...advancedShortlist,item]);
+            else rejectedReports = [item,...rejectedReports].slice(0,limit);
             renderScan();
             showProgress();
           }
@@ -166,7 +185,7 @@
       if (scanRun === control) {
         await Promise.allSettled(active);
         scanRun = undefined;
-        $('reversal-start').textContent = progress.complete ? 'Refresh scan' : scanProgress === progress ? 'Resume scan' : 'Scan equities';
+        $('reversal-start').textContent = progress.complete ? 'REFRESH SCAN' : scanProgress === progress ? 'Resume scan' : 'START SCAN';
         $('reversal-start').disabled = false;
         $('reversal-stop').hidden = true;
         for (const field of scanFields) field.disabled = false;
@@ -204,35 +223,43 @@
   scans.addEventListener('click', async event => {
     const button = event.target.closest('.advanced-candidate');
     if (!button || !requireScannerConnection()) return;
-    const item = advancedShortlist[Number(button.dataset.rank)];
+    const reports = button.dataset.list === 'rejected' ? rejectedReports : advancedShortlist;
+    const item = reports[Number(button.dataset.rank)];
     if (!item) return;
     detailRun?.abort();
     const control = new AbortController();
     detailRun = control;
     details.textContent = 'Retrieving verification report…';
     try {
-      const report = item.detail ?? await api('/api/scan/advanced/detail',{symbol:item.symbol,exchange:item.exchange},control.signal);
+      const report = item.detail ?? await api('/api/scan/advanced/detail',{symbol:item.symbol,exchange:item.exchange,...researchSettings},control.signal);
       if (control.signal.aborted) return;
       item.detail = report;
       item.score = report.scores;
       const {technical,fundamental,news,ai} = report.checks;
       const articles = news.evidence.articles ?? [];
       const issues = [...verificationIssues(report), ...(report.market?.issues ?? [])];
-      const fields = data => Object.entries(data ?? {}).filter(([key,val]) => !Array.isArray(val) && !key.endsWith('_url') && key !== 'url');
+      const textValue = val => val && typeof val === 'object' ? JSON.stringify(val) : val;
+      const fields = data => Object.entries(data ?? {}).filter(([key])=> !['relative_closes','prior_highs'].includes(key)
+        && !key.endsWith('_url') && key !== 'url').map(([key,val])=>[key,textValue(val)]);
+      const rec = report.recommendation;
       const bulletList = entries => `<ul>${entries.map(entry => `<li>${value(entry)}</li>`).join('')}</ul>`;
       details.innerHTML = `<section class="panel"><h3>${value(item.company)} · ${value(report.exchange)}:${value(report.symbol)}</h3>
         <p role="status">${value(report.qualification)}</p>${grid([
           ['Technical',checkLabel(technical)], ['Fundamental',checkLabel(fundamental)],
           ['News',checkLabel(news)], ['AI review',checkLabel(ai)],
-          ['Latest price',money(report.quote?.ltp)], ['Last trade time',dateTime(report.quote?.last_trade_time)],
+          ['Latest price',money(report.quote?.ltp)], ['Price timestamp',/^\d{4}-\d{2}-\d{2}$/.test(report.quote?.last_trade_time ?? '') ? report.quote.last_trade_time : dateTime(report.quote?.last_trade_time)],
           ['Quote source',report.quote?.source], ['Technical source',technical.source],
           ['Fundamental source',fundamental.source], ['Latest quarterly period',fundamental.evidence.quarterly?.period],
           ['Latest annual period',fundamental.evidence.annual?.period], ['Latest news source',articles[0]?.source],
           ['Latest publication date',articles[0]?.publication_date], ['AI verification time',dateTime(ai.evidence.timestamp)]
         ])}
+        <h3>Recommendation and trade plan</h3>
+        ${grid([['AI assessment',ai.evidence.decision],['Final decision',rec.decision],['Stage',rec.stage],['Risk gate result',rec.reason],
+          ['Price type',report.quote.price_kind],['Business assessment',ai.evidence.business_health],['Thesis',ai.evidence.thesis],
+          ...fields(rec.plan)])}
         <h3>Ranking breakdown</h3>${grid([
-          ['Technical /40',report.scores?.technical], ['Fundamental /30',report.scores?.fundamental],
-          ['Volume /10',report.scores?.volume], ['News /10',report.scores?.news],
+          ['Technical /35',report.scores?.technical], ['Fundamental /30',report.scores?.fundamental],
+          ['Volume /15',report.scores?.volume], ['News /10',report.scores?.news],
           ['Market and sector /10',report.scores?.market_sector], ['Total /100',report.scores?.total]
         ])}
         <h3>Completed candles</h3>
@@ -244,9 +271,13 @@
         <h3>News and disclosures</h3>
         <p>${value(news.evidence.from)} to ${value(news.evidence.to)} · Completed sources ${value(news.evidence.checked_channels?.join(', ') || 'Unavailable')}</p>
         <ul>${articles.map(article => `<li><strong>${value(article.title)}</strong> · ${value(article.source)} · Published ${value(article.publication_date)} · Event ${value(article.event_date ?? 'Date unavailable')} · ${value(article.classification)} ${newsSource(article.url)}<p>${value(article.summary)}</p></li>`).join('')}</ul>
+        <h3>Material events and likely effect</h3>
+        <ul>${(ai.evidence.event_assessments ?? []).map(event=>`<li>${value(event.title)} · ${value(event.publication_date)}
+          · ${event.confirmed ? 'Official disclosure' : 'Unconfirmed'} · ${value(event.impact)} · ${value(event.reason)} ${newsSource(event.url)}</li>`).join('')}</ul>
         <h3>AI analysis</h3>
         ${grid([['Model',ai.evidence.model], ...['technical','fundamental','news'].flatMap(key => [[key, ai.evidence[key]?.reason],
           [`${key} evidence IDs`, ai.evidence[key]?.evidence_ids.join(', ')]])])}
+        ${grid(Object.entries(ai.evidence.answers ?? {}).map(([key,answer])=>[key.replaceAll('_',' '),`${answer.reason} (${answer.evidence_ids.join(', ')})`]))}
         ${ai.evidence.risks?.length ? '<h4>Risks</h4>' + bulletList(ai.evidence.risks) : ''}
         ${ai.evidence.missing_information?.length ? '<h4>Missing information flagged by AI</h4>' + bulletList(ai.evidence.missing_information) : ''}
         <h3>Market and sector evidence</h3>${grid(fields(report.market).filter(([key])=>key !== 'issues'))}
@@ -254,7 +285,7 @@
         ${issues.length ? bulletList(issues.map(issue => `${issue.field} · ${issue.source} · ${issue.error}`)) : '<p>All required checks completed.</p>'}
         <button type="button" id="candidate-backtest">Backtest this signal</button></section>`;
       $('candidate-backtest').addEventListener('click',()=>openReversalBacktest(item.symbol,item.exchange,
-        item.stage==='Confirmed'?'confirmed_reversal':'early_reversal'));
+        rec.stage==='CONFIRMED'?'confirmed_reversal':'early_reversal'));
       details.focus();
     } catch (error) {
       if (!control.signal.aborted) details.textContent = `${failed} ${error.message}`;
@@ -508,6 +539,7 @@
     scanProgress = undefined;
     $('scanner-setup-issues').hidden = true;
     advancedShortlist=[];
+    rejectedReports=[];
     clear(scans);clear(details);clear(output);
     status.textContent=btStatus.textContent='';
     $('bt-download').hidden=true;
