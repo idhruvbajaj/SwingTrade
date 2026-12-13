@@ -262,6 +262,16 @@
           ['Volume /15',report.scores?.volume], ['News /10',report.scores?.news],
           ['Market and sector /10',report.scores?.market_sector], ['Total /100',report.scores?.total]
         ])}
+        <h3>Institutional evidence scorecard</h3><p class="hint">Momentum awards 10 points per positive 20-session relative return against the Nifty 50 and sector. Incomplete components leave the overall score unverified.</p>
+        ${grid([
+          ['Fundamentals /100',report.evidence_scorecard?.fundamental_100],['Fundamental strength /25',report.evidence_scorecard?.fundamental_25],
+          ['Technical strength /25',report.evidence_scorecard?.technical_25],['Momentum and relative strength /20',report.evidence_scorecard?.momentum_20],
+          ['Volume and institutional activity /10',report.evidence_scorecard?.volume_institutional_10],
+          ['Peer valuation /10',report.evidence_scorecard?.valuation_10],['Risk and liquidity /10',report.evidence_scorecard?.risk_liquidity_10],
+          ['Overall /100',report.evidence_scorecard?.overall_100],['NSE delivery percentage',rate(report.exchange_delivery?.percentage)],
+          ['NSE delivery volume, last five vs prior five',rate(report.exchange_delivery?.five_session_growth)],
+          ['NSE delivery date',report.exchange_delivery?.date]
+        ])}
         <h3>Completed candles</h3>
         ${Object.entries(technical.evidence).map(([label,data])=>`<h4>${value(label)}</h4>${grid(fields(data))}${data.pivot_dates?.length ? grid([['Swing low dates',data.pivot_dates.join(', ')]]) : ''}`).join('')}
         <h3>Company figures</h3>
@@ -337,7 +347,7 @@
   function splitGrid(stats, gross) {
     return grid([['Trades',stats.trades],['Wins',stats.winning_trades],['Losses',stats.losing_trades],['Win rate',rate(stats.win_rate)],
       ['Gross profit',money(stats.gross_profit)],[gross?'P&L before costs':'Net profit',money(stats.net_profit)],
-      ['Total return',rate(stats.return_pct)],['CAGR',rate(stats.cagr)],['Profit factor',stats.profit_factor],
+      ['Total return',rate(stats.return_pct)],['CAGR',rate(stats.cagr)],['Sharpe (zero risk-free rate)',stats.sharpe],['Sortino (zero threshold)',stats.sortino],['Profit factor',stats.profit_factor],
       ['Expectancy',money(stats.expectancy)],['Max drawdown',rate(stats.max_drawdown_pct)],['Average win',money(stats.average_win)],
       ['Average loss',money(stats.average_loss)],['Avg holding (sessions)',stats.average_holding],['Win streak',stats.max_win_streak],
       ['Loss streak',stats.max_loss_streak],['Nifty 50 return',rate(stats.benchmark_return)],['Open positions at split end',stats.open_positions]]);
@@ -396,6 +406,7 @@
           <h3>Holdout drawdown</h3><canvas class="advanced-chart" role="img" aria-label="Holdout drawdown curve"></canvas>
           <h3>Monthly P&L</h3>${grid(Object.entries(stats.monthly).map(([period,num])=>[period,money(num)]))}
           <h3>Annual realised returns</h3>${grid(Object.entries(stats.annual).map(([period,num])=>[period,rate(num)]))}
+          <h3>Fixed-rule walk-forward windows</h3>${grid((row.walk_forward ?? []).map(fold=>[String(fold.year),`${fold.trades} trades · ${rate(fold.return_pct)} return · ${rate(fold.drawdown)} drawdown`]))}
           <h3>Holdout market regimes</h3>${grid(Object.entries(stats.regimes ?? {}).map(([regime,data])=>[regime,`${data.trades} trades · ${rate(100*data.wins/data.trades)} win rate · ${money(data.net)} P&L`]))}`;
         wrapper.append(timeSeries);
         const charts = timeSeries.querySelectorAll('canvas');
@@ -450,7 +461,7 @@
       return;
     }
     const params = {strategy:strategy.value,universe:universe.value,listings,market:$('bt-market').value,
-      years:+$('lookback').value,capital:$('bt-capital').valueAsNumber,risk_percent:+$('bt-risk').value,
+      years:+$('lookback').value,timeframe:$('bt-timeframe').value,trail_atr:$('bt-trail').value ? $('bt-trail').valueAsNumber : null,capital:$('bt-capital').valueAsNumber,risk_percent:+$('bt-risk').value,
       cost_bps:$('backtest-cost').value ? $('backtest-cost').valueAsNumber : null,
       stop_percent:$('bt-stop').value ? $('bt-stop').valueAsNumber : null,atr_multiplier:$('bt-atr').valueAsNumber,
       reward_risk:$('bt-rr').valueAsNumber,holding_days:$('bt-hold').valueAsNumber,max_positions:$('bt-positions').valueAsNumber,
@@ -494,7 +505,7 @@
         if (offset !== null) await new Promise(resolve=>setTimeout(resolve,750));
         if (control.signal.aborted) return;
       } while(offset!==null);
-      btStatus.textContent += ` · Run ${dateTime(lastRun)}`;
+      btStatus.textContent += ` · Run ${dateTime(lastRun)} · ${params.timeframe} bars · Target ${params.reward_risk}R`;
       $('bt-download').hidden=!csvRows.length && !csvMetrics.length;
       $('bt-download').dataset.single=String(single);
       $('bt-download').dataset.params=JSON.stringify(params);

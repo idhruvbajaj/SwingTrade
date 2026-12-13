@@ -1203,7 +1203,7 @@ def backtest(req:BacktestRequest):
 
 class AdvancedScanRequest(BaseModel):
     offset: int = Field(default=0, ge=0)
-    market: Literal["NSE", "BSE", "BOTH"] = "BOTH"
+    market: Literal["NSE", "BSE", "BOTH"] = "NSE"
     min_turnover: float = Field(default=5_000_000, ge=0, le=1e12)
     min_price: float = Field(default=20, ge=0, le=1e6)
     min_candles: int = Field(default=120, ge=60, le=252)
@@ -1224,7 +1224,9 @@ class AdvancedBacktestRequest(BaseModel):
     universe: Literal["single", "watchlist", "scanner", "all", "nifty50", "nifty500"] = "single"
     listings: list[ListingRequest] = Field(default_factory=list, max_length=100)
     market: Literal["NSE", "BSE", "BOTH"] = "BOTH"
-    years: Literal[0, 1, 2, 3, 5] = 1
+    years: Literal[0, 1, 2, 3, 5] = 5
+    timeframe: Literal["daily", "weekly"] = "daily"
+    trail_atr: float | None = Field(default=None, gt=0, le=20)
     capital: float = Field(default=100_000, ge=1, le=1e9)
     cost_bps: float | None = Field(default=None, ge=0, le=500)
     risk_percent: Literal[0.5, 1, 1.5, 2] = 1
@@ -1355,6 +1357,39 @@ def advanced_scan(req: AdvancedScanRequest):
             "next_offset": next_offset if next_offset < len(universe) else None, "source": source}
 
 
+@lru_cache(maxsize=32)
+def nse_delivery_session(day):
+    import requests
+    url = f"https://archives.nseindia.com/products/content/sec_bhavdata_full_{day:%d%m%Y}.csv"
+    try:
+        response = requests.get(url, headers={"User-Agent":"Mozilla/5.0"}, timeout=4)
+        if response.status_code == 404:
+            return {}
+        response.raise_for_status()
+        reader = csv.DictReader(response.text.splitlines(), skipinitialspace=True)
+        if not {"SYMBOL","SERIES","DELIV_QTY","DELIV_PER"}.issubset(reader.fieldnames or ()):
+            return {}
+        return {row["SYMBOL"].strip():(financial_number(row["DELIV_QTY"]),financial_number(row["DELIV_PER"]))
+                for row in reader if row["SERIES"].strip() == "EQ"}
+    except (requests.RequestException, ValueError, TypeError):
+        return {}
+
+
+def scanner_delivery(symbol):
+    now = datetime.datetime.now(ZoneInfo("Asia/Kolkata"))
+    end = now.date() if now.hour >= 18 else now.date() - datetime.timedelta(days=1)
+    days = [end - datetime.timedelta(days=i) for i in range(16) if (end-datetime.timedelta(days=i)).weekday() < 5]
+    records = parallel_market(lambda day: (day,nse_delivery_session(day).get(symbol)), [(day,) for day in days])
+    samples = [(day,row) for day,row in records if row and row[0] is not None][:10]
+    if not samples:
+        return None
+    latest, row = samples[0]
+    past = sum(item[0] for _,item in samples[5:10])
+    growth = (sum(item[0] for _,item in samples[:5]) / past - 1) * 100 if len(samples) == 10 and past > 0 else None
+    return {"date":latest.isoformat(),"percentage":row[1],"five_session_growth":growth,
+            "source":"NSE security-wise delivery files"}
+
+
 @app.post("/api/scan/advanced/detail")
 def advanced_scan_detail(req: ScannerResearchRequest):
     universe = scanner_universe(today_in_india())
@@ -1430,6 +1465,7 @@ def advanced_scan_detail(req: ScannerResearchRequest):
         "fundamental": lambda: verification.fundamentals({**listing, "nse_symbol": nse_symbol}, scanner_upstox, financial_number, today),
         "news": lambda: verification.news({**listing, "nse_symbol": nse_symbol, "bse_code": bse_code}, scanner_upstox, today),
         "quote": latest_quote,
+        "nse_delivery": lambda: scanner_delivery(nse_symbol) if nse_symbol else None,
     }
 
     def collect(name, task):
@@ -1441,6 +1477,7 @@ def advanced_scan_detail(req: ScannerResearchRequest):
     with ThreadPoolExecutor(max_workers=4) as pool:
         jobs = {name: pool.submit(copy_context().run, collect, name, task) for name, task in tasks.items()}
         checks = {name: job.result() for name, job in jobs.items()}
+    delivery = checks.pop("nse_delivery")
     market = {"market_up": None, "sector_up": None, "issues": []}
     sector = checks["fundamental"].get("sector")
     try:
@@ -1524,6 +1561,17 @@ def advanced_scan_detail(req: ScannerResearchRequest):
               verification.FAILED:"VERIFICATION FAILED – Data retrieval or AI processing error."}
     report = {**listing, "quote":quote,"quote_issues":quote_issues,"checks":checks,"scores":score,"market":market,
               "checked_at":now.isoformat(),"qualification":labels[overall],"fully_verified":overall == verification.VERIFIED}
+    fundamental_verified = verification.status({"fundamental":checks["fundamental"]}) == verification.VERIFIED
+    technical_verified = verification.status({"technical":checks["technical"]}) == verification.VERIFIED
+    relative_values = [market.get("nifty_relative_pp"), market.get("sector_relative_pp")]
+    report["evidence_scorecard"] = {
+        "fundamental_100": round(score["fundamental"] * 100 / 30, 2) if fundamental_verified else None,
+        "fundamental_25": round(score["fundamental"] * 25 / 30, 2) if fundamental_verified else None,
+        "technical_25": round(score["technical"] * 25 / 35, 2) if technical_verified else None,
+        "momentum_20": 10 * sum(value > 0 for value in relative_values) if all(value is not None for value in relative_values) else None,
+        "volume_institutional_10": None, "valuation_10": None, "risk_liquidity_10": None, "overall_100": None,
+    }
+    report["exchange_delivery"] = delivery if delivery and "date" in delivery else None
     report["recommendation"] = scanner_research.decide(report, req)
     try:
         verification.store_report(report, provider_name())

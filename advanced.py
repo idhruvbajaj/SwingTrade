@@ -101,10 +101,20 @@ def scan_candidate(candles, settings):
             "signal":"WATCHLIST", "fundamental":None,"ai_score":None}
 
 
+def weekly_candles(candles):
+    # Require a completed Friday-ending bucket; conservatively omit the last week if Friday is absent.
+    weeks = candles.groupby(candles.date.dt.to_period("W-FRI")).agg(
+        {"date":"last","open":"first","high":"max","low":"min","close":"last","volume":"sum"}).reset_index(drop=True)
+    if len(weeks) and weeks.date.iloc[-1].weekday() != 4:
+        weeks = weeks.iloc[:-1]
+    return weeks
+
+
 def execute(frame, signals, start, end, settings):
     cash = settings.capital
     fee = (settings.cost_bps or 0) / 10000
     open_trades, trades, curve = [], [], []
+    trailing = getattr(settings, "trail_atr", None)
     bars = list(frame.itertuples(index=False))
     for idx in range(start, end):
         bar = bars[idx]
@@ -120,7 +130,7 @@ def execute(frame, signals, start, end, settings):
                           math.floor(cash * settings.risk_percent / 100 / risk))
                 if qty > 0:
                     open_trades.append({"entry":entry,"stop":stop,"target":(entry*(1+fee)+risk*settings.reward_risk)/(1-fee),
-                                        "qty":qty,"entry_idx":idx,"entry_date":str(bar.date)[:10]})
+                                        "initial_stop":stop,"qty":qty,"entry_idx":idx,"entry_date":str(bar.date)[:10]})
         remaining = []
         for position in open_trades:
             if bar.open <= position["stop"]:
@@ -132,6 +142,9 @@ def execute(frame, signals, start, end, settings):
             elif idx - position["entry_idx"] + 1 >= settings.holding_days:
                 exit_price, reason = float(bar.close), "Time"
             else:
+                if trailing and pd.notna(bar.atr):
+                    # The new stop is actionable from the following bar only.
+                    position["stop"] = max(position["stop"], float(bar.close - trailing * bar.atr))
                 remaining.append(position)
                 continue
             qty, entry = position["qty"], position["entry"]
@@ -166,7 +179,13 @@ def execute(frame, signals, start, end, settings):
     for year, profit in sorted(annual.items()):
         annual_returns[year] = profit / starting_cash * 100 if starting_cash > 0 else None
         starting_cash += profit
-    result.update({"gross_profit":sum(max(0, trade["gross"]) for trade in trades),
+    returns = pd.Series([settings.capital, *[row["equity"] for row in curve]]).pct_change().replace([np.inf, -np.inf], np.nan).dropna()
+    scale = math.sqrt(52 if getattr(settings, "timeframe", "daily") == "weekly" else 252)
+    volatility = returns.std()
+    downside = math.sqrt(float((returns.clip(upper=0)**2).mean())) if len(returns) else 0
+    result.update({"sharpe":float(scale * returns.mean()/volatility) if pd.notna(volatility) and volatility > 0 else None,
+        "sortino":float(scale * returns.mean()/downside) if downside > 0 else None,
+        "gross_profit":sum(max(0, trade["gross"]) for trade in trades),
         "net_profit":sum(net_values), "costs":sum(trade["costs"] for trade in trades),
         "cagr":((cash/settings.capital)**(1/years)-1)*100 if years > 0 and cash > 0 else None,
         "average_holding":sum(trade["sessions"] for trade in trades)/len(trades) if trades else None,
@@ -177,6 +196,10 @@ def execute(frame, signals, start, end, settings):
 
 
 def run_backtests(candles, benchmark, settings, start_date):
+    if getattr(settings, "timeframe", "daily") == "weekly":
+        candles = weekly_candles(candles)
+    if len(candles) < 60:
+        return []
     frame = prepare(candles)
     start = max(20, int(frame.date.searchsorted(start_date))) if start_date is not None else 20
     length = len(frame) - start
@@ -215,6 +238,16 @@ def run_backtests(candles, benchmark, settings, start_date):
                 record["wins"] += int(trade["net"] > 0)
             split["regimes"] = regimes
             splits[name] = split
+        walk_forward = []
+        # Fixed rules, disjoint annual test windows; prior bars only warm indicators.
+        for year, group in frame.iloc[start:].groupby(frame.date.dt.year):
+            lower, upper = int(group.index[0]), int(group.index[-1]) + 1
+            if lower == start or upper-lower < (20 if getattr(settings,"timeframe","daily")=="weekly" else 60):
+                continue
+            fold = execute(frame, prepared[key], lower, upper, settings)
+            walk_forward.append({"year":int(year),"from":str(frame.date.iloc[lower])[:10],
+                                 "to":str(frame.date.iloc[upper-1])[:10],"trades":fold["trades"],
+                                 "return_pct":fold["return_pct"],"drawdown":fold["max_drawdown_pct"]})
         test = splits["out_of_sample"]
         total = sum(split["trades"] for split in splits.values())
         factor = test["profit_factor"]
@@ -228,7 +261,7 @@ def run_backtests(candles, benchmark, settings, start_date):
                 "MODERATE" if test["net_profit"] > 0 else "WEAK")
         output.append({"strategy":key,"name":RULES[key],"decision":decision,"viable":viable,
                        "score":test["return_pct"] / max(1,test["max_drawdown_pct"]) if viable else None,
-                       "splits":splits,"trades":total})
+                       "splits":splits,"trades":total,"walk_forward":walk_forward})
     if settings.strategy == "all":
         output.append({"strategy":"combined_fundamental","name":RULES["combined_fundamental"],
                        "decision":"NOT VALIDATED","reason":"Point-in-time fundamentals and news are unavailable."})

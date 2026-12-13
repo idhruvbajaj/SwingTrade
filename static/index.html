@@ -300,7 +300,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
   </div>
   <p class="hint">Screens broker-listed cash equities using completed daily and weekly candles. A full scan runs in batches. Automatic scanning starts after 6 p.m. IST on weekdays when this tab is visible and connected.</p>
   <details class="portfolio-box"><summary>Scanner filters</summary><div class="formgrid">
-    <div><label for="scan-market">Market</label><select id="scan-market"><option value="BOTH">NSE and BSE</option><option>NSE</option><option>BSE</option></select></div>
+    <div><label for="scan-market">Market</label><select id="scan-market"><option value="BOTH">NSE and BSE</option><option selected>NSE</option><option>BSE</option></select></div>
     <div><label for="scan-turnover">Minimum median daily turnover (₹)</label><input id="scan-turnover" type="number" min="0" max="1000000000000" value="5000000"></div>
     <div><label for="scan-min-price">Minimum close (₹)</label><input id="scan-min-price" type="number" min="0" max="1000000" value="20"></div>
     <div><label for="scan-min-candles">Minimum daily candles</label><input id="scan-min-candles" type="number" min="200" max="252" value="200"></div>
@@ -343,16 +343,18 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
       <div id="bt-exchange-field"><label for="bexchange">Exchange</label><select id="bexchange"><option>NSE</option><option>BSE</option></select></div>
       <div id="bt-watchlist-field" hidden><label for="bt-watchlist">Watchlist symbols</label><input id="bt-watchlist" placeholder="NSE:INFY, BSE:TCS" maxlength="1500"><label for="bt-saved-watchlist">Load a saved watchlist</label><select id="bt-saved-watchlist"><option value="">Choose a saved list</option></select></div>
       <div id="bt-market-field" hidden><label for="bt-market">Market</label><select id="bt-market"><option value="BOTH">NSE and BSE</option><option>NSE</option><option>BSE</option></select></div>
-      <div><label for="lookback">Historical period</label><select id="lookback"><option value="1">1 year</option><option value="2">2 years</option><option value="3">3 years</option><option value="5">5 years</option><option value="0">Maximum retrievable (up to five broker windows)</option></select></div>
+      <div><label for="lookback">Historical period</label><select id="lookback"><option value="1">1 year</option><option value="2">2 years</option><option value="3">3 years</option><option value="5" selected>5 years</option><option value="0">Maximum retrievable (up to five broker windows)</option></select></div>
       <div><label for="bt-capital">Capital per listing (₹)</label><input id="bt-capital" type="number" min="1" max="1000000000" value="100000" required></div>
+      <div><label for="bt-timeframe">Timeframe</label><select id="bt-timeframe"><option value="daily">Daily</option><option value="weekly">Weekly</option></select></div>
       <div><label for="bt-risk">Risk per trade</label><select id="bt-risk"><option value=".5">0.5%</option><option value="1" selected>1%</option><option value="1.5">1.5%</option><option value="2">2%</option></select></div>
       <div><label for="backtest-cost">Estimated all-in costs per side (bps)</label><input id="backtest-cost" type="number" min="0" max="500" step="any" inputmode="decimal" placeholder="Include taxes, fees and slippage"></div>
     </div>
-    <details class="portfolio-box"><summary>Execution settings</summary><div class="formgrid">
+    <details class="portfolio-box"><summary>Execution settings</summary><p class="hint">Enter an all-in per-side estimate covering brokerage, STT, exchange charges, GST, stamp duty and slippage. Blank costs produce an unvalidated gross preview. Nifty 50 price index is the benchmark.</p><div class="formgrid">
+      <div><label for="bt-trail">Trailing stop (ATR) · optional</label><input id="bt-trail" type="number" min=".01" max="20" step="any"></div>
       <div><label for="bt-stop">Fixed stop (%) · optional</label><input id="bt-stop" type="number" min=".01" max="99.99" step="any"></div>
       <div><label for="bt-atr">ATR stop multiplier</label><input id="bt-atr" type="number" min=".01" max="20" step="any" value="2" required></div>
       <div><label for="bt-rr">Reward to risk</label><input id="bt-rr" type="number" min=".1" max="20" step="any" value="2" required></div>
-      <div><label for="bt-hold">Max holding sessions</label><input id="bt-hold" type="number" min="1" max="252" value="15" required></div>
+      <div><label for="bt-hold">Max holding bars</label><input id="bt-hold" type="number" min="1" max="252" value="15" required></div>
       <div><label for="bt-positions">Max simultaneous positions per listing</label><input id="bt-positions" type="number" min="1" max="10" value="1" required></div>
       <div><label for="bt-drawdown">Max qualifying drawdown (%)</label><input id="bt-drawdown" type="number" min=".01" max="100" step="any" value="15" required></div>
     </div></details>
