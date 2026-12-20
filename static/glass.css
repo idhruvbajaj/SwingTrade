@@ -1,0 +1,176 @@
+/* Glass surfaces share a palette with the selected broker. */
+:root[data-broker="upstox"] {
+  --bg: #f3f3ff;
+  --surface: #faf8ff;
+  --raised: #efebfb;
+  --input: #fbfaff;
+  --border: #d5cee9;
+  --text: #211831;
+  --muted: #554963;
+  --accent: #582598;
+  --broker-hover: #482078;
+  --glass-blue: #c4d9ff;
+  --glass-tint: #e0c7ff;
+  --glass-glow: #dcd3ff;
+  --glass-button-shine: #743db8;
+  --glass-shadow: #33235326;
+}
+:root[data-broker="angel"] {
+  --bg: #edf5ff;
+  --surface: #f8fbff;
+  --raised: #e8f0fb;
+  --input: #f9fcff;
+  --border: #c9d9ed;
+  --text: #14263f;
+  --muted: #405771;
+  --accent: #164f93;
+  --broker-hover: #123f76;
+  --glass-blue: #bfdcff;
+  --glass-tint: #d3e9fb;
+  --glass-glow: #ffe1c7;
+  --glass-button-shine: #286aba;
+  --glass-shadow: #17385e26;
+}
+body {
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse 90% 23rem at 88% 2rem, var(--glass-tint), transparent 100%),
+    radial-gradient(ellipse 75% 32rem at 4% 11rem, var(--glass-blue), transparent 100%),
+    radial-gradient(ellipse 70% 30rem at 100% 54rem, var(--glass-glow), transparent 100%),
+    var(--bg);
+}
+.site-header, .tabs, .broker-settings {
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid #ffffffbd;
+  box-shadow: inset 0 1px 0 #fff, 0 8px 26px var(--glass-shadow);
+}
+.site-header {
+  position: sticky;
+  z-index: 6;
+  top: 0;
+  border-width: 0 0 1px;
+}
+.site-header .small { color: var(--muted); }
+.brand span { color: var(--accent); }
+.brand-mark { border: 1px solid #ffffffc9; box-shadow: 0 4px 10px var(--glass-shadow); }
+.site-header button.broker-settings-button, .site-header button.install-app {
+  color: var(--text);
+  background: #ffffff93;
+  border-color: var(--border);
+}
+.site-header button.broker-settings-button:hover, .site-header button.install-app:hover {
+  color: var(--text);
+  background: #fff;
+}
+.site-header :focus-visible { outline-color: var(--accent); }
+#health::before { background: #a66316; }
+#health[data-connected="true"]::before { background: #137553; }
+.dashboard-intro {
+  padding: clamp(21px, 4.2vw, 43px);
+  border: 1px solid #ffffffd9;
+  border-radius: clamp(22px, 4vw, 32px);
+  background:
+    radial-gradient(ellipse at 96% 4%, #ffffffa0, transparent 65%),
+    linear-gradient(125deg, #ffffffcb, #ffffff45 55%, #ffffff9c);
+  box-shadow: inset 0 1px 0 #fff, 0 16px 42px var(--glass-shadow);
+}
+.dashboard-intro h1 {
+  font: 760 clamp(1.75rem, 5vw, 3.5rem)/1.06 system-ui, sans-serif;
+  letter-spacing: -.055em;
+}
+.panel {
+  background: linear-gradient(140deg, #ffffffda, #ffffff91);
+  border: 1px solid #ffffffdc;
+  border-radius: clamp(20px, 3vw, 27px);
+  box-shadow: inset 0 1px 0 #fff, 0 12px 32px var(--glass-shadow);
+}
+.panel .panel { box-shadow: inset 0 1px 0 #fff; }
+.metric, .row, .portfolio-item {
+  background: linear-gradient(155deg, #ffffffc9, var(--raised));
+  border-color: var(--border);
+  border-radius: 14px;
+}
+input, select, textarea {
+  background: var(--input);
+  color: var(--text);
+  border-color: var(--border);
+  border-radius: 13px;
+}
+button, .site-header .connect-link {
+  border-radius: 15px;
+  background: linear-gradient(155deg, var(--glass-button-shine), var(--accent) 64%);
+  color: #fff;
+  border: 1px solid transparent;
+  box-shadow: inset 0 1px 1px #ffffff38;
+}
+button:hover:not(:disabled), .site-header .connect-link:hover {
+  background: var(--broker-hover);
+  color: #fff;
+}
+.tabs { border-radius: 20px; }
+.tabs .tab {
+  color: var(--muted);
+  background: transparent;
+  box-shadow: none;
+}
+.tabs .tab.active, .tabs .tab:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--border);
+  background: linear-gradient(155deg, #fff, var(--raised));
+  box-shadow: inset 0 1px 0 #fff, 0 3px 9px var(--glass-shadow);
+}
+.market-board .heatmap button {
+  color: var(--text);
+  background: linear-gradient(145deg, #ffffffee, var(--raised));
+  border-color: var(--border);
+  box-shadow: inset 0 1px 0 #fff;
+}
+.market-board .heatmap .leader { background: linear-gradient(145deg, #fff, #d6f1e3); border-color: #8ec8af; }
+.market-board .heatmap .laggard { background: linear-gradient(145deg, #fff, #f9dfe8); border-color: #d9a8ba; }
+.market-board .heatmap button:hover:not(:disabled) { background: white; color: var(--accent); }
+.market-board .heatmap button:disabled { opacity: .75; }
+.scroll:has(> table) { border: 1px solid var(--border); border-radius: 14px; background: #ffffff56; }
+th, td { padding-inline: 10px; }
+thead { background: var(--raised); }
+html { scroll-padding-top: calc(82px + env(safe-area-inset-top)); }
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  .site-header, .tabs, .broker-settings {
+    background: #fbfaffb5;
+    -webkit-backdrop-filter: blur(16px) saturate(155%);
+    backdrop-filter: blur(16px) saturate(155%);
+  }
+}
+@media (max-width: 700px) {
+  .tabs {
+    inset: auto max(8px, env(safe-area-inset-right)) max(7px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
+    width: auto;
+    padding: 5px;
+    border-width: 1px;
+    gap: 3px;
+  }
+  .tabs .tab { font-size: clamp(.65rem, 2.8vw, .78rem); border-radius: 14px; }
+  .tabs .tab-icon { font-size: 1.15rem; margin-bottom: 2px; }
+  .header-inner { flex-wrap: wrap; padding-block: 10px; gap: 8px; }
+  .connection { width: auto; margin-inline-start: auto; gap: 6px; }
+  #health:not([data-connected="true"]) { display: none; }
+  #health[data-connected="true"] { font-size: .68rem; }
+  .site-header .connect-link { min-height: 42px; }
+  .brand-mark { width: 34px; height: 34px; }
+  .dashboard-intro { margin-bottom: 12px; }
+}
+@media (max-width: 380px) {
+  .header-inner { flex-wrap: nowrap; }
+  .site-header .install-app { display: none; }
+  .site-header .connect-link { padding-inline: 7px; }
+  .brand-mark { width: 30px; height: 30px; }
+  .identity { gap: 6px; }
+  #broker-brand { font-size: .66rem; }
+}
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  .site-header, .tabs, .broker-settings, .panel, .dashboard-intro {
+    background: var(--surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

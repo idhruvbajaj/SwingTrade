@@ -259,7 +259,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 .market-board .heatmap .leader { border-color:#4cb68b; }
 .market-board .heatmap .laggard { border-color:#d7748d; }
 #swing-detail { margin-block:16px; }
-</style></head><body>
+</style><link rel="stylesheet" href="static/glass.css"></head><body>
 <header class="site-header">
   <div class="shell header-inner">
     <div class="identity">
@@ -282,7 +282,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 <p id="pages-notice" class="panel hint hidden">For live quotes, scanning, and backtesting, connect Upstox in SwingTrade. <a class="live-link" href="https://swingtrade-upstox.vercel.app/">Open live dashboard</a></p>
   <section class="panel market-board" aria-labelledby="market-title">
     <h2 id="market-title">NSE market overview</h2>
-    <p class="hint">Compare sector indices on the latest completed NSE sessions. The index score uses returns, EMA alignment and relative strength. Constituent breadth, volume, breakout activity and Swing Edge SEI are unavailable here.</p>
+    <p class="hint">Sector scores use completed-session returns, EMA alignment and relative strength. Tap a sector to screen its constituents.</p>
     <div class="action-row"><button id="sector-refresh" type="button">Load sector dashboard</button></div>
     <p id="sector-status" class="hint" role="status"></p>
     <div id="sector-results"></div>
