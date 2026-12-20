@@ -22,6 +22,7 @@ from dotenv import load_dotenv
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 import angel_one
+import sector_dashboard
 import scanner_verification as verification
 import scanner_research as scanner_research
 
@@ -39,7 +40,7 @@ TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
 browser_token = ContextVar("browser_token", default="")
 angel_token = ContextVar("angel_token", default="")
 market_provider = ContextVar("market_provider", default="upstox")
-ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/reversals", "/api/scan/advanced", "/api/scan/advanced/detail", "/api/backtest/advanced", "/api/scan/evidence", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
+ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/reversals", "/api/scan/advanced", "/api/scan/advanced/detail", "/api/backtest/advanced", "/api/scan/evidence", "/api/scan/sectors", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
 ANGEL_COOKIE = "__Host-swingtrade-angel"
 
 
@@ -1266,6 +1267,38 @@ def cached_candles(symbol, exchange, instrument, days, end_date=None):
         if len(ADVANCED_CANDLES) > 128:
             ADVANCED_CANDLES.popitem(last=False)
     return frame
+
+
+@app.post("/api/scan/sectors")
+def sector_overview():
+    def load_index(name):
+        return cached_candles(name, "NSE", {"instrument_key": f"NSE_INDEX|{name}"}, 460)
+
+    try:
+        benchmark = load_index("Nifty 50")
+        market = sector_dashboard.index_metrics(benchmark)
+        if market is None or (today_in_india() - benchmark.date.iloc[-1].date()).days > 5:
+            raise ValueError("Nifty 50 history is incomplete or stale")
+    except verification.SOURCE_ERRORS:
+        raise HTTPException(502, "Recent completed Nifty 50 history is unavailable.") from None
+
+    def sector_row(label, name):
+        row = {"sector": label, "index": name}
+        if name is None:
+            return {**row, "issue": "Sector benchmark unavailable"}
+        try:
+            metrics = sector_dashboard.index_metrics(load_index(name), benchmark)
+        except verification.SOURCE_ERRORS:
+            metrics = None
+        return ({**row, **metrics} if metrics is not None else
+                {**row, "issue": "Insufficient or unmatched completed sessions"})
+
+    rows = parallel_market(sector_row, sector_dashboard.INDICES.items(), max_workers=3)
+    rows.sort(key=lambda row: (
+        -row.get("index_score", -1), -row.get("relative_21_pp", float("-inf")), row["sector"]
+    ))
+    return {"source": provider_name() + " · completed NSE daily candles", "market": market,
+            "sectors": rows, "generated_at": datetime.datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()}
 
 
 def cash_universe(market):

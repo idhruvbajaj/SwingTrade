@@ -105,6 +105,8 @@ table { width: 100%; min-width: 500px; border-collapse: collapse; font-size: .86
 th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); white-space: nowrap; }
 tbody tr:last-child td { border-bottom: 0; }
+#sector-results td[data-direction="up"] { background: #1d553c; color: #fff; }
+#sector-results td[data-direction="down"] { background: #672c42; color: #fff; }
 .hidden, [hidden] { display: none !important; }
 @media (max-width: 760px) {
   .cols { grid-template-columns: minmax(0, 1fr); gap: 0; }
@@ -313,6 +315,13 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
   <div id="scanner-setup-issues" hidden></div>
   <div id="reversal-results" aria-label="Bullish reversal matches"></div>
   <div id="advanced-scan-detail" tabindex="-1"></div>
+  <details class="portfolio-box">
+    <summary>NSE sector dashboard</summary>
+    <p class="hint">Compare sector indices on the latest completed NSE sessions. The index score uses returns, EMA alignment and relative strength. Constituent breadth, volume, breakout activity and Swing Edge SEI are unavailable here.</p>
+    <div class="action-row"><button id="sector-refresh" type="button">Load sector dashboard</button></div>
+    <p id="sector-status" class="hint" role="status"></p>
+    <div id="sector-results"></div>
+  </details>
   <h3>Fast watchlist scan</h3>
   <p class="hint">Check up to 10 symbols for trend-pullback signals using completed daily candles. Results are research signals.</p>
   <form id="watchlist-form">

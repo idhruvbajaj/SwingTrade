@@ -16,6 +16,77 @@
     return Number.isFinite(date.getTime()) ? date.toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}) + ' IST' : String(raw);
   };
   const clear = element => element.replaceChildren();
+  const sectorButton = $('sector-refresh');
+  const sectorStatus = $('sector-status');
+  const sectorResults = $('sector-results');
+  sectorButton.addEventListener('click', async () => {
+    const provider = providerPicker.value;
+    sectorResults.replaceChildren();
+    sectorStatus.textContent = 'Loading completed NSE sessions…';
+    sectorButton.disabled = true;
+    try {
+      const data = await api('/api/scan/sectors', {});
+      if (provider !== providerPicker.value) {
+        sectorStatus.textContent = 'Broker changed. Load the dashboard again.';
+        return;
+      }
+      const market = data.market;
+      const averages = Object.values(market.ema);
+      const trend = averages.every(ema => market.close > ema) ? 'Bullish' :
+        averages.every(ema => market.close < ema) ? 'Bearish' : 'Mixed';
+      sectorStatus.textContent = `Nifty 50 ${trend.toLowerCase()} · Session ${market.as_of} · ${data.source} · Checked ${dateTime(data.generated_at)}`;
+      const fields = [
+        ['Sector', row => row.sector],
+        ['Index', row => row.index],
+        ['1 week', row => row.returns?.[5], rate],
+        ['1 month', row => row.returns?.[21], rate],
+        ['3 months', row => row.returns?.[63], rate],
+        ['1-month excess (pp)', row => row.relative_21_pp],
+        ['Above EMAs', row => Object.keys(row.ema ?? {}).filter(period => row.close > row.ema[period]).join(', '), v => v || 'None'],
+        ['Index score /100', row => row.index_score]
+      ];
+      const ranked = data.sectors.filter(row => row.index_score != null);
+      const top = ranked.filter(row => row.index_score >= 70).slice(0, 3).map(row => row.sector);
+      const weak = ranked.filter(row => row.index_score <= 30).slice(-3).reverse().map(row => row.sector);
+      sectorResults.innerHTML = `<p>Top bullish sectors: ${value(top.join(', ') || 'None verified')}</p>
+        <p>Weakest sectors: ${value(weak.join(', ') || 'None verified')}</p>
+        <div class="scroll" role="region" aria-label="NSE sector index rankings" tabindex="0">
+        <table><thead><tr>${fields.map(([label], index) => `<th scope="col"><button type="button" data-sector-sort="${index}">${value(label)}</button></th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
+      let sortIndex = 7;
+      let direction = -1;
+      const render = () => {
+        const getter = fields[sortIndex][1];
+        const rows = [...data.sectors].sort((a, b) => {
+          const left = getter(a), right = getter(b);
+          if (left == null) return right == null ? 0 : 1;
+          if (right == null) return -1;
+          return direction * (typeof left === 'number' ? left - right : String(left).localeCompare(right));
+        });
+        sectorResults.querySelector('tbody').innerHTML = rows.map(row => `<tr>${fields.map(([, getter, formatter], index) => {
+          const data = getter(row);
+          const text = data == null ? (index === 7 ? row.issue : null) : (formatter ? formatter(data) : data);
+          const direction = index >= 2 && index <= 5 && data != null ?
+            (data > 0 ? 'up' : data < 0 ? 'down' : '') : '';
+          return index === 0 ? `<th scope="row">${value(text)}</th>` :
+            `<td data-direction="${direction}">${value(text)}</td>`;
+        }).join('')}</tr>`).join('');
+        sectorResults.querySelectorAll('thead th').forEach((th, index) => {
+          if (sortIndex === index) th.setAttribute('aria-sort', direction === 1 ? 'ascending' : 'descending');
+          else th.removeAttribute('aria-sort');
+        });
+      };
+      sectorResults.querySelectorAll('button').forEach((button, index) => button.addEventListener('click', () => {
+        direction = sortIndex === index ? -direction : (index < 2 ? 1 : -1);
+        sortIndex = index;
+        render();
+      }));
+      render();
+    } catch (error) {
+      sectorStatus.textContent = error.message;
+    } finally {
+      sectorButton.disabled = false;
+    }
+  });
   let scanRun, backtestRun, detailRun;
   const autoSessions = new Set();
   const scans = $('reversal-results');
