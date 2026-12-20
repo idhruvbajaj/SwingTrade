@@ -98,18 +98,20 @@
 
   let analysis;
   document.addEventListener('swingtrade:analysis', event => { analysis = event.detail; });
-  $('add-analysis-watchlist').addEventListener('click', () => {
-    if (!analysis?.symbol) return;
+  function addToWatchlist(symbol) {
+    if (!symbol || !validSymbol(symbol)) return;
     const current = state.lists.find(list => list.name.toLowerCase() === 'my watchlist');
-    const symbols = [...new Set([...(current?.symbols ?? []), analysis.symbol])];
+    const symbols = [...new Set([...(current?.symbols ?? []), symbol])];
     showTab($('tab-portfolio'), true);
     if (symbols.length > 10) {
       $('portfolio-message').textContent = 'My watchlist is full. Remove a symbol or save another list.';
       return;
     }
     updateList(current?.name ?? 'My watchlist', symbols);
-    $('portfolio-message').textContent = `${analysis.symbol} saved to My watchlist.`;
-  });
+    $('portfolio-message').textContent = `${symbol} saved to My watchlist.`;
+  }
+  $('add-analysis-watchlist').addEventListener('click', () => addToWatchlist(analysis?.symbol));
+  document.addEventListener('swingtrade:save-symbol', event => addToWatchlist(event.detail));
 
   let holdingsRequest = 0;
   const brokerHoldingsButton = $('load-broker-holdings');

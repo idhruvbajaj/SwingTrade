@@ -35,6 +35,9 @@
       const trend = averages.every(ema => market.close > ema) ? 'Bullish' :
         averages.every(ema => market.close < ema) ? 'Bearish' : 'Mixed';
       sectorStatus.textContent = `Nifty 50 ${trend.toLowerCase()} · Session ${market.as_of} · ${data.source} · Checked ${dateTime(data.generated_at)}`;
+      const breadth = data.breadth;
+      if (breadth) sectorStatus.textContent += ` · Nifty 50 breadth (NSE): ${breadth.advancing} up, ${breadth.declining} down, ${breadth.unchanged} flat`;
+      else sectorStatus.textContent += ' · Breadth not verified';
       const fields = [
         ['Sector', row => row.sector],
         ['Index', row => row.index],
@@ -48,7 +51,10 @@
       const ranked = data.sectors.filter(row => row.index_score != null);
       const top = ranked.filter(row => row.index_score >= 70).slice(0, 3).map(row => row.sector);
       const weak = ranked.filter(row => row.index_score <= 30).slice(-3).reverse().map(row => row.sector);
-      sectorResults.innerHTML = `<p>Top bullish sectors: ${value(top.join(', ') || 'None verified')}</p>
+      const tiles = ranked.map(row => `<button type="button" data-sector="${value(row.sector)}"
+        class="${top.includes(row.sector) ? 'leader' : weak.includes(row.sector) ? 'laggard' : ''}"
+        ${row.screenable ? '' : 'disabled'}>${value(row.sector)}<br>${value(rate(row.returns[21]))} · ${value(row.index_score)}/100</button>`).join('');
+      sectorResults.innerHTML = `<div class="heatmap" aria-label="Sector heatmap">${tiles}</div><p>Top bullish sectors: ${value(top.join(', ') || 'None verified')}</p>
         <p>Weakest sectors: ${value(weak.join(', ') || 'None verified')}</p>
         <div class="scroll" role="region" aria-label="NSE sector index rankings" tabindex="0">
         <table><thead><tr>${fields.map(([label], index) => `<th scope="col"><button type="button" data-sector-sort="${index}">${value(label)}</button></th>`).join('')}</tr></thead><tbody></tbody></table></div>`;
@@ -75,12 +81,13 @@
           else th.removeAttribute('aria-sort');
         });
       };
-      sectorResults.querySelectorAll('button').forEach((button, index) => button.addEventListener('click', () => {
+      sectorResults.querySelectorAll('[data-sector-sort]').forEach((button, index) => button.addEventListener('click', () => {
         direction = sortIndex === index ? -direction : (index < 2 ? 1 : -1);
         sortIndex = index;
         render();
       }));
       render();
+      document.dispatchEvent(new CustomEvent('swingtrade:market-loaded', {detail:data}));
     } catch (error) {
       sectorStatus.textContent = error.message;
     } finally {
@@ -286,9 +293,9 @@
     scanRun?.abort();
     status.textContent += ' · Stopped. Results are partial.';
   });
-  document.addEventListener('swingtrade:scanner-open', scheduleScan);
+  document.addEventListener('swingtrade:scanner-open', () => { if ($('reversal-start').closest('details').open) scheduleScan(); });
   if (!isPagesPreview) setInterval(() => {
-    if (document.visibilityState === 'visible' && $('tab-scanner').getAttribute('aria-selected') === 'true') scheduleScan();
+    if ($('reversal-start').closest('details').open && document.visibilityState === 'visible' && $('tab-scanner').getAttribute('aria-selected') === 'true') scheduleScan();
   }, 60000);
 
   scans.addEventListener('click', async event => {
@@ -542,6 +549,7 @@
     clear(output);
     csvRows = []; csvMetrics = [];
     $('bt-download').hidden=true;
+    $('bt-copy').hidden=true;
     $('bt-stop-run').hidden=false;
     $('btbtn').disabled=true;
     btStatus.textContent = 'Loading broker candles…';
@@ -578,6 +586,7 @@
       } while(offset!==null);
       btStatus.textContent += ` · Run ${dateTime(lastRun)} · ${params.timeframe} bars · Target ${params.reward_risk}R`;
       $('bt-download').hidden=!csvRows.length && !csvMetrics.length;
+      $('bt-copy').hidden=$('bt-download').hidden;
       $('bt-download').dataset.single=String(single);
       $('bt-download').dataset.params=JSON.stringify(params);
       $('bt-download').dataset.run=lastRun;
@@ -596,7 +605,7 @@
     backtestRun?.abort();
     btStatus.textContent+=' · Stopped. Results are partial.';
   });
-  $('bt-download').addEventListener('click',()=>{
+  function backtestCsv() {
     const button=$('bt-download');
     const headers = button.dataset.single==='true'
       ? ['Exchange','Symbol','Strategy','Period','Entry date','Exit date','Quantity','Entry','Exit','Stop','Target','Exit reason','Gross','Costs','Net']
@@ -610,10 +619,29 @@
       const raw = String(value ?? '');
       return '"' + (typeof value === 'string' && /^[=+@-]/.test(raw) ? "'" + raw : raw).replaceAll('"','""') + '"';
     };
-    const url = URL.createObjectURL(new Blob([fields.map(row=>row.map(escapeCell).join(',')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+    return fields.map(row=>row.map(escapeCell).join(',')).join('\r\n');
+  }
+
+  $('bt-download').addEventListener('click', () => {
+    const url = URL.createObjectURL(new Blob([backtestCsv()],{type:'text/csv;charset=utf-8'}));
     const link = document.createElement('a');
     link.href=url; link.download='swingtrade-backtest.csv'; link.click();
     setTimeout(()=>URL.revokeObjectURL(url),1000);
+  });
+
+  $('bt-copy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(backtestCsv());
+      btStatus.textContent = 'Backtest CSV copied.';
+    } catch {
+      const field = document.createElement('textarea');
+      field.setAttribute('aria-label', 'Backtest CSV');
+      field.readOnly = true;
+      field.value = backtestCsv();
+      $('bt-copy').parentElement.after(field);
+      field.select();
+      btStatus.textContent = 'Select and copy the CSV text.';
+    }
   });
 
   document.addEventListener('swingtrade:provider-change',()=>{
@@ -625,5 +653,6 @@
     clear(scans);clear(details);clear(output);
     status.textContent=btStatus.textContent='';
     $('bt-download').hidden=true;
+    $('bt-copy').hidden=true;
   });
 })();

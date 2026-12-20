@@ -23,6 +23,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
 import angel_one
 import sector_dashboard
+import swing_screener
 import scanner_verification as verification
 import scanner_research as scanner_research
 
@@ -40,7 +41,7 @@ TOKEN_FILE=os.path.join(APP_DIR,"upstox_token.json")
 browser_token = ContextVar("browser_token", default="")
 angel_token = ContextVar("angel_token", default="")
 market_provider = ContextVar("market_provider", default="upstox")
-ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/reversals", "/api/scan/advanced", "/api/scan/advanced/detail", "/api/backtest/advanced", "/api/scan/evidence", "/api/scan/sectors", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
+ANGEL_MARKET_ROUTES = {"/api/analyze", "/api/backtest", "/api/scan", "/api/scan/watchlist", "/api/scan/reversals", "/api/scan/advanced", "/api/scan/advanced/detail", "/api/backtest/advanced", "/api/scan/evidence", "/api/scan/sectors", "/api/scan/swing", "/api/portfolio/quotes", "/api/portfolio/broker-holdings"}
 ANGEL_COOKIE = "__Host-swingtrade-angel"
 
 
@@ -1269,13 +1270,73 @@ def cached_candles(symbol, exchange, instrument, days, end_date=None):
     return frame
 
 
+@lru_cache(maxsize=64)
+def swing_constituents(slug, india_day):
+    import requests
+    url = f"https://archives.nseindia.com/content/indices/ind_{slug}list.csv"
+    response = requests.get(url, timeout=8)
+    response.raise_for_status()
+    rows = tuple((row["Symbol"].strip(), row["Company Name"].strip(), row["ISIN Code"].strip())
+                 for row in csv.DictReader(response.text.splitlines()))
+    if not rows or len({row[0] for row in rows}) != len(rows):
+        raise ValueError("Invalid NSE constituent list")
+    return rows
+
+
+class SwingScreenRequest(BaseModel):
+    sector: str = Field(default="", max_length=40)
+    offset: int = Field(default=0, ge=0)
+    as_of: datetime.date | None = None
+
+
+def swing_benchmark():
+    name = "Nifty 50"
+    return cached_candles(name, "NSE", {"instrument_key": f"NSE_INDEX|{name}"}, 460)
+
+
+@app.post("/api/scan/swing")
+def swing_screen(req: SwingScreenRequest):
+    slug = swing_screener.SECTOR_FILES.get(req.sector) if req.sector else "nifty500"
+    if not slug:
+        raise HTTPException(422, "Official constituents are unavailable for this sector.")
+    today = today_in_india()
+    try:
+        benchmark = swing_benchmark()
+        if len(benchmark) < 22 or (today - benchmark.date.iloc[-1].date()).days > 5:
+            raise ValueError("Completed benchmark history unavailable")
+        as_of = benchmark.date.iloc[-1].date()
+        listings = swing_constituents(slug, today)
+    except verification.SOURCE_ERRORS:
+        raise HTTPException(502, "NSE constituent list or recent benchmark history is unavailable.") from None
+    if req.as_of is not None and req.as_of != as_of:
+        raise HTTPException(409, "The market session changed. Start a new scan.")
+
+    def inspect_listing(symbol, company, isin):
+        try:
+            candles = cached_candles(symbol, "NSE", {"instrument_key": f"NSE_EQ|{isin}"}, 460)
+            metrics = swing_screener.inspect(candles, benchmark)
+        except verification.SOURCE_ERRORS:
+            return None
+        return {"symbol": symbol, "company": company, **metrics,
+                "chart": candles.close.tail(40).tolist()} if metrics is not None else None
+
+    angel = market_provider.get() == "angel"
+    batch = listings[req.offset:req.offset + (6 if angel else 16)]
+    checked = parallel_market(inspect_listing, batch, max_workers=2 if angel else 4)
+    results = [row for row in checked if row is not None]
+    next_offset = req.offset + len(batch)
+    return {"as_of": as_of, "source": provider_name(), "results": results, "total": len(listings),
+            "checked": len(batch), "unavailable": len(batch) - len(results),
+            "next_offset": next_offset if next_offset < len(listings) else None}
+
+
 @app.post("/api/scan/sectors")
 def sector_overview():
     def load_index(name):
         return cached_candles(name, "NSE", {"instrument_key": f"NSE_INDEX|{name}"}, 460)
 
     try:
-        benchmark = load_index("Nifty 50")
+        benchmark = swing_benchmark()
         market = sector_dashboard.index_metrics(benchmark)
         if market is None or (today_in_india() - benchmark.date.iloc[-1].date()).days > 5:
             raise ValueError("Nifty 50 history is incomplete or stale")
@@ -1283,7 +1344,7 @@ def sector_overview():
         raise HTTPException(502, "Recent completed Nifty 50 history is unavailable.") from None
 
     def sector_row(label, name):
-        row = {"sector": label, "index": name}
+        row = {"sector": label, "index": name, "screenable": label in swing_screener.SECTOR_FILES}
         if name is None:
             return {**row, "issue": "Sector benchmark unavailable"}
         try:
@@ -1297,7 +1358,18 @@ def sector_overview():
     rows.sort(key=lambda row: (
         -row.get("index_score", -1), -row.get("relative_21_pp", float("-inf")), row["sector"]
     ))
-    return {"source": provider_name() + " · completed NSE daily candles", "market": market,
+    breadth = None
+    try:
+        members = swing_constituents("nifty50", today_in_india())
+        prices = nse_delivery_session(benchmark.date.iloc[-1].date())
+        changes = [prices.get(symbol, (None, None, None))[2] for symbol, _, _ in members]
+        if len(members) == 50 and all(change is not None for change in changes):
+            breadth = {"advancing": sum(change > 0 for change in changes),
+                       "declining": sum(change < 0 for change in changes),
+                       "unchanged": sum(change == 0 for change in changes)}
+    except verification.SOURCE_ERRORS:
+        pass
+    return {"source": provider_name() + " · completed NSE daily candles", "market": market, "breadth": breadth,
             "sectors": rows, "generated_at": datetime.datetime.now(ZoneInfo("Asia/Kolkata")).isoformat()}
 
 
@@ -1402,7 +1474,11 @@ def nse_delivery_session(day):
         reader = csv.DictReader(response.text.splitlines(), skipinitialspace=True)
         if not {"SYMBOL","SERIES","DELIV_QTY","DELIV_PER"}.issubset(reader.fieldnames or ()):
             return {}
-        return {row["SYMBOL"].strip():(financial_number(row["DELIV_QTY"]),financial_number(row["DELIV_PER"]))
+        def change(row):
+            close = financial_number(row.get("CLOSE_PRICE"))
+            previous = financial_number(row.get("PREV_CLOSE"))
+            return close - previous if close is not None and previous is not None else None
+        return {row["SYMBOL"].strip():(financial_number(row["DELIV_QTY"]),financial_number(row["DELIV_PER"]),change(row))
                 for row in reader if row["SERIES"].strip() == "EQ"}
     except (requests.RequestException, ValueError, TypeError):
         return {}

@@ -253,6 +253,12 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 #scanner .scan-report-source { overflow-wrap:anywhere; }
 #btresult .portfolio-box { border-top:1px solid var(--border); }
 .advanced-chart { width:100%; height:150px; display:block; margin:8px 0 16px; }
+.market-board { margin-bottom: 16px; }
+.market-board .heatmap { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px; margin-block:12px; }
+.market-board .heatmap button { text-align:left; min-height:58px; padding:8px 10px; }
+.market-board .heatmap .leader { border-color:#4cb68b; }
+.market-board .heatmap .laggard { border-color:#d7748d; }
+#swing-detail { margin-block:16px; }
 </style></head><body>
 <header class="site-header">
   <div class="shell header-inner">
@@ -270,10 +276,17 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 </header>
 <main class="shell">
   <div class="dashboard-intro">
-    <h1>Trading desk</h1>
-    <p>Analyse NSE and BSE listings, scan watchlists, and review holdings.</p>
+    <h1>SwingTrade research desk</h1>
+    <p>Follow sector leadership, screen cash equities and validate swing setups.</p>
   </div>
 <p id="pages-notice" class="panel hint hidden">For live quotes, scanning, and backtesting, connect Upstox in SwingTrade. <a class="live-link" href="https://swingtrade-upstox.vercel.app/">Open live dashboard</a></p>
+  <section class="panel market-board" aria-labelledby="market-title">
+    <h2 id="market-title">NSE market overview</h2>
+    <p class="hint">Compare sector indices on the latest completed NSE sessions. The index score uses returns, EMA alignment and relative strength. Constituent breadth, volume, breakout activity and Swing Edge SEI are unavailable here.</p>
+    <div class="action-row"><button id="sector-refresh" type="button">Load sector dashboard</button></div>
+    <p id="sector-status" class="hint" role="status"></p>
+    <div id="sector-results"></div>
+  </section>
 <div class="tabs" role="tablist" aria-label="Research tools">
   <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">⌁</span><span>Analysis</span></button>
   <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◎</span><span>Scanner</span></button>
@@ -292,6 +305,28 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 </div>
 <div class="action-row"><button id="analysebtn" type="submit">Analyse stock</button><div id="err" class="error" role="alert"></div></div></form></section>
 <section id="scanner" role="tabpanel" aria-labelledby="tab-scanner" class="panel hidden">
+  <h2>Swing screeners</h2>
+  <form id="swing-form">
+    <div class="formgrid">
+      <div><label for="swing-sector">Universe</label><select id="swing-sector"><option value="">Nifty 500</option></select></div>
+      <div><label for="swing-preset">Setup</label><select id="swing-preset"></select></div>
+      <div><label for="swing-turnover">Median daily turnover (₹)</label><input id="swing-turnover" type="number" min="0" value="5000000"></div>
+      <div><label for="swing-rs">Minimum Nifty excess (pp)</label><input id="swing-rs" type="number" step="any"></div>
+      <div><label for="swing-volume">Minimum volume multiple</label><input id="swing-volume" type="number" min="0" step="any"></div>
+      <div><label for="swing-sort">Sort results by</label><select id="swing-sort"><option value="excess_pp">Relative strength</option><option value="volume_ratio">Volume multiple</option><option value="turnover">Turnover</option><option value="symbol">Symbol</option></select></div>
+    </div>
+    <div class="action-row"><button id="swing-start" type="submit">Run screener</button><button id="swing-stop" type="button" hidden>Stop</button><button id="swing-save" type="button">Save screen</button></div>
+    <div><label for="swing-saved">Saved screens</label><select id="swing-saved"><option value="">Choose a screen</option></select></div>
+  </form>
+  <p id="swing-status" class="hint" role="status"></p>
+  <p id="swing-coverage" class="hint"></p>
+  <div id="swing-results" class="scroll" tabindex="0" aria-label="Swing screener results"></div>
+  <section id="swing-detail" tabindex="-1" hidden></section>
+  <h3>Verified swing shortlist</h3>
+  <div class="action-row"><button id="swing-verify" type="button" disabled>Verify leading matches</button></div>
+  <p id="swing-verification" class="hint" role="status"></p>
+  <div id="swing-shortlist"></div>
+  <details class="portfolio-box"><summary>AI bullish reversal scanner</summary>
   <h2>AI bullish reversal scanner</h2>
   <div id="scanner-connection" class="metric" hidden>
     <p id="scanner-connection-message" role="status"></p>
@@ -315,12 +350,6 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
   <div id="scanner-setup-issues" hidden></div>
   <div id="reversal-results" aria-label="Bullish reversal matches"></div>
   <div id="advanced-scan-detail" tabindex="-1"></div>
-  <details class="portfolio-box">
-    <summary>NSE sector dashboard</summary>
-    <p class="hint">Compare sector indices on the latest completed NSE sessions. The index score uses returns, EMA alignment and relative strength. Constituent breadth, volume, breakout activity and Swing Edge SEI are unavailable here.</p>
-    <div class="action-row"><button id="sector-refresh" type="button">Load sector dashboard</button></div>
-    <p id="sector-status" class="hint" role="status"></p>
-    <div id="sector-results"></div>
   </details>
   <h3>Fast watchlist scan</h3>
   <p class="hint">Check up to 10 symbols for trend-pullback signals using completed daily candles. Results are research signals.</p>
@@ -367,7 +396,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
       <div><label for="bt-positions">Max simultaneous positions per listing</label><input id="bt-positions" type="number" min="1" max="10" value="1" required></div>
       <div><label for="bt-drawdown">Max qualifying drawdown (%)</label><input id="bt-drawdown" type="number" min=".01" max="100" step="any" value="15" required></div>
     </div></details>
-    <div class="action-row"><button id="btbtn" type="submit">Start backtest</button><button id="bt-stop-run" type="button" hidden>Stop backtest</button><button id="bt-download" type="button" hidden>Download CSV</button></div>
+    <div class="action-row"><button id="btbtn" type="submit">Start backtest</button><button id="bt-stop-run" type="button" hidden>Stop backtest</button><button id="bt-download" type="button" hidden>Download CSV</button><button id="bt-copy" type="button" hidden>Copy CSV</button></div>
   </form>
   <p class="hint" id="bterr" role="status"></p><div id="btresult"></div>
 </section>
@@ -625,7 +654,16 @@ installButton.addEventListener('click', async () => {
   try { await event.prompt(); } catch {}
 });
 
-function showTab(selected, scrollToTop = false) {
+history.replaceState({...history.state, swingTradeTab:'tab-single'}, '');
+window.addEventListener('popstate', event => {
+  const selected = tabs.find(tab => tab.id === event.state?.swingTradeTab) ?? tabs[0];
+  showTab(selected, true, false);
+});
+
+function showTab(selected, scrollToTop = false, recordNavigation = true) {
+  if (recordNavigation && selected.id !== history.state?.swingTradeTab) {
+    history.pushState({...history.state, swingTradeTab:selected.id}, '');
+  }
   for (const tab of tabs) {
     const active = tab === selected;
     tab.classList.toggle('active', active);
@@ -635,7 +673,7 @@ function showTab(selected, scrollToTop = false) {
   }
   document.getElementById('output').classList.toggle('hidden', !hasAnalysis || selected.id !== 'tab-single');
   if (scrollToTop && mobileLayout.matches) {
-    window.scrollTo(0, 0);
+    document.getElementById(selected.getAttribute('aria-controls')).scrollIntoView({block:'start'});
   }
   if (selected.id === 'tab-scanner') maybeStartReversalScan();
   if (selected.id === 'tab-research' && !researchSymbol.value) {
@@ -1142,4 +1180,4 @@ if (isPagesPreview) {
   refreshBrokerHealth();
   if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
 }
-</script><script defer src="static/portfolio.js"></script><script defer src="static/advanced-tools.js"></script></body></html>
+</script><script defer src="static/portfolio.js"></script><script defer src="static/advanced-tools.js"></script><script defer src="static/swing-dashboard.js"></script></body></html>
