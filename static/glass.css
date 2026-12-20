@@ -142,6 +142,7 @@ html { scroll-padding-top: calc(82px + env(safe-area-inset-top)); }
   }
 }
 @media (max-width: 700px) {
+  html { scroll-padding-top: calc(122px + env(safe-area-inset-top)); }
   .tabs {
     inset: auto max(8px, env(safe-area-inset-right)) max(7px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
     width: auto;
