@@ -276,11 +276,11 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 </header>
 <main class="shell">
   <div class="dashboard-intro">
-    <h1>SwingTrade research desk</h1>
+    <h1>SwingTrade</h1>
     <p>Follow sector leadership, screen cash equities and validate swing setups.</p>
   </div>
 <p id="pages-notice" class="panel hint hidden">For live quotes, scanning, and backtesting, connect Upstox in SwingTrade. <a class="live-link" href="https://swingtrade-upstox.vercel.app/">Open live dashboard</a></p>
-  <section class="panel market-board" aria-labelledby="market-title">
+  <section id="analysis-market" class="panel market-board" aria-labelledby="market-title">
     <h2 id="market-title">NSE market overview</h2>
     <p class="hint">Sector scores use completed-session returns, EMA alignment and relative strength. Tap a sector to screen its constituents.</p>
     <div class="action-row"><button id="sector-refresh" type="button">Load sector dashboard</button></div>
@@ -320,12 +320,13 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
   </form>
   <p id="swing-status" class="hint" role="status"></p>
   <p id="swing-coverage" class="hint"></p>
+  <h3>AI Top 10 swing setups</h3>
+  <p class="hint">Ranked by evidence score after AI review. Only verified setups that meet the 2:1 reward-to-risk threshold are listed.</p>
+  <div class="action-row"><button id="swing-verify" type="button" disabled>Find AI Top 10</button></div>
+  <p id="swing-verification" class="hint" role="status"></p>
+  <ol id="swing-shortlist" hidden></ol>
   <div id="swing-results" class="scroll" tabindex="0" aria-label="Swing screener results"></div>
   <section id="swing-detail" tabindex="-1" hidden></section>
-  <h3>Verified swing shortlist</h3>
-  <div class="action-row"><button id="swing-verify" type="button" disabled>Verify leading matches</button></div>
-  <p id="swing-verification" class="hint" role="status"></p>
-  <div id="swing-shortlist"></div>
   <details class="portfolio-box"><summary>AI bullish reversal scanner</summary>
   <h2>AI bullish reversal scanner</h2>
   <div id="scanner-connection" class="metric" hidden>
@@ -671,15 +672,24 @@ function showTab(selected, scrollToTop = false, recordNavigation = true) {
     tab.tabIndex = active ? 0 : -1;
     document.getElementById(tab.getAttribute('aria-controls')).classList.toggle('hidden', !active);
   }
-  document.getElementById('output').classList.toggle('hidden', !hasAnalysis || selected.id !== 'tab-single');
+  const analysisSelected = selected.id === 'tab-single';
+  document.getElementById('analysis-market').hidden = !analysisSelected;
+  document.getElementById('output').classList.toggle('hidden', !hasAnalysis || !analysisSelected);
   if (scrollToTop && mobileLayout.matches) {
-    document.getElementById(selected.getAttribute('aria-controls')).scrollIntoView({block:'start'});
+    const panelId = analysisSelected ? 'analysis-market' : selected.getAttribute('aria-controls');
+    document.getElementById(panelId).scrollIntoView({block:'start'});
   }
   if (selected.id === 'tab-scanner') maybeStartReversalScan();
   if (selected.id === 'tab-research' && !researchSymbol.value) {
     researchSymbol.value = document.getElementById('symbol').value.trim();
   }
 }
+
+document.addEventListener('click', event => {
+  if (event.pointerType !== 'touch' || typeof navigator.vibrate !== 'function') return;
+  const control = event.target.closest('[role="tab"], [data-sector], [data-symbol], #open-broker-settings, #swing-start, #swing-stop, #swing-save, #swing-verify, #btbtn, #analysebtn');
+  if (control && !control.disabled) navigator.vibrate(12);
+}, {capture:true, passive:true});
 
 document.querySelector('.tabs').addEventListener('keydown', event => {
   const index = tabs.indexOf(event.target);

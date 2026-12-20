@@ -13,6 +13,8 @@
   const filters = ['sector','preset','turnover','rs','volume','sort'];
   const text = value => escapeHtml(String(value ?? 'Not verified'));
   const money = value => value == null ? 'Not verified' : '₹' + fmt(value);
+  const shortlistLimit = 10;
+  const reviewLimit = 15;
   const storageKey = 'swingtrade.savedScreens.v1';
   const sectors = new Map();
   let rows = [], screen, verification, marketRefresh;
@@ -50,6 +52,7 @@
   function resetVerification() {
     verification?.abort();
     get('swing-shortlist').replaceChildren();
+    get('swing-shortlist').hidden = true;
     get('swing-verification').textContent = '';
   }
   function updateSaved() {
@@ -222,13 +225,14 @@
 
   get('swing-verify').onclick = async () => {
     const leading = matches().filter(row => !row.matches.failed)
-      .sort((a,b) => b.excess_pp - a.excess_pp).slice(0, 10);
+      .sort((a,b) => b.excess_pp - a.excess_pp).slice(0, reviewLimit);
     const message = get('swing-verification');
     const shortlist = get('swing-shortlist');
     const control = new AbortController();
     verification = control;
     drawResults();
     shortlist.replaceChildren();
+    shortlist.hidden = true;
     const verified = [];
     let failures = 0;
     try {
@@ -247,8 +251,9 @@
           failures++;
         }
       }
-      const qualified = verified.sort((a,b) => b.report.scores.total - a.report.scores.total).slice(0,5);
+      const qualified = verified.sort((a,b) => b.report.scores.total - a.report.scores.total || a.row.symbol.localeCompare(b.row.symbol)).slice(0, shortlistLimit);
       message.textContent = `${qualified.length} verified setups from ${leading.length} reviewed matches · ${failures} report errors.`;
+      shortlist.hidden = !qualified.length;
       shortlist.innerHTML = qualified.map(({row,report}) => {
         const {plan, decision} = report.recommendation;
         const label = {'BUY':'Buy now','STRONG BUY':'Buy now','WAIT FOR BREAKOUT':'Buy on breakout','WAIT FOR PULLBACK':'Buy on pullback'}[decision] ?? decision;
@@ -256,9 +261,9 @@
           .filter(item => item.classification === 'Official disclosure' && item.event_date > row.date)
           .sort((a,b) => a.event_date.localeCompare(b.event_date)).slice(0,3);
         const events = upcoming.length ? upcoming.map(item => `${item.event_date} · ${item.title} · ${item.source}`).join(' / ') : 'No upcoming event verified';
-        return `<p><strong>${text(row.symbol)} · ${text(label)}</strong><br>
+        return `<li><p><strong>${text(row.symbol)} · ${text(label)}</strong> · ${text(report.scores.total)}/100<br>
           Entry ${text(money(plan.entry_low))}–${text(money(plan.entry_high))} · Stop ${text(money(plan.stop))} · Targets ${text(money(plan.target1))}, ${text(money(plan.target2))}
-          · ${text(plan.reward_risk)}:1 · ${text(plan.holding_sessions)} sessions · ${text(row.date)}<br>${text(events)}</p>`;
+          · ${text(plan.reward_risk)}:1 · ${text(plan.holding_sessions)} sessions · ${text(row.date)}<br>${text(events)}</p></li>`;
       }).join('');
     } finally {
       verification = null;
