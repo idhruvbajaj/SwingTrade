@@ -271,7 +271,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
         <span id="health-status" class="visually-hidden">Checking connection</span>
         <span id="health-broker" aria-hidden="true">Upstox</span>
       </span>
-      <button class="broker-settings-button" id="open-broker-settings" type="button" aria-label="Broker and instrument settings" aria-haspopup="dialog" aria-controls="broker-settings" title="Broker and instrument settings"><span aria-hidden="true">⚙</span></button>
+      <button class="broker-settings-button" id="open-broker-settings" type="button" aria-expanded="false" aria-label="Broker and instrument settings" aria-haspopup="dialog" aria-controls="broker-settings" title="Broker and instrument settings"><span aria-hidden="true">⚙</span></button>
     </div>
   </div>
 </header>
@@ -485,7 +485,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 <dialog id="broker-settings" class="broker-settings" aria-labelledby="broker-settings-title">
   <div class="broker-settings-heading">
     <h2 id="broker-settings-title">Broker and instrument settings</h2>
-    <form method="dialog"><button type="submit" autofocus>Close</button></form>
+    <button id="close-broker-settings" type="button" autofocus>Close</button>
   </div>
   <div><label for="market-data-provider">Quotes and candles provider</label>
     <select id="market-data-provider"><option value="upstox">Upstox</option><option value="angel">Angel One</option></select>
@@ -527,8 +527,62 @@ let hasAnalysis = false;
 const mobileLayout = matchMedia('(max-width: 700px)');
 const brokerSettings = document.getElementById('broker-settings');
 const brokerSettingsButton = document.getElementById('open-broker-settings');
-brokerSettingsButton.addEventListener('click', () => brokerSettings.showModal());
-brokerSettings.addEventListener('close', () => brokerSettingsButton.focus());
+const closeBrokerSettingsButton = document.getElementById('close-broker-settings');
+const settingsBackdrop = document.createElement('div');
+settingsBackdrop.className = 'broker-settings-backdrop';
+settingsBackdrop.hidden = true;
+brokerSettings.before(settingsBackdrop);
+
+function openBrokerSettings(fromHistory = false) {
+  if (brokerSettings.hasAttribute('open')) return;
+  try {
+    brokerSettings.showModal();
+  } catch {
+    brokerSettings.setAttribute('open', '');
+    brokerSettings.classList.add('broker-settings-fallback');
+    settingsBackdrop.hidden = false;
+    brokerSettings.setAttribute('role', 'dialog');
+    brokerSettings.setAttribute('aria-modal', 'true');
+    document.querySelector('main').inert = true;
+  }
+  brokerSettingsButton.setAttribute('aria-expanded', 'true');
+  if (!fromHistory) history.pushState({...history.state, swingTradeSettings:true}, '');
+  closeBrokerSettingsButton.focus({preventScroll:true});
+}
+
+function dismissBrokerSettings(fromHistory = false) {
+  if (!brokerSettings.hasAttribute('open')) return;
+  if (brokerSettings.classList.contains('broker-settings-fallback')) {
+    brokerSettings.removeAttribute('open');
+    brokerSettings.classList.remove('broker-settings-fallback');
+    settingsBackdrop.hidden = true;
+    document.querySelector('main').inert = false;
+  } else {
+    brokerSettings.close();
+  }
+  brokerSettingsButton.setAttribute('aria-expanded', 'false');
+  brokerSettingsButton.focus({preventScroll:true});
+  if (!fromHistory && history.state?.swingTradeSettings) history.back();
+}
+
+brokerSettingsButton.addEventListener('click', () => openBrokerSettings());
+closeBrokerSettingsButton.addEventListener('click', () => dismissBrokerSettings());
+settingsBackdrop.addEventListener('click', () => dismissBrokerSettings());
+brokerSettings.addEventListener('cancel', event => {
+  event.preventDefault();
+  dismissBrokerSettings();
+});
+brokerSettings.addEventListener('click', event => {
+  if (event.target !== brokerSettings) return;
+  const bounds = brokerSettings.getBoundingClientRect();
+  if (event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom) dismissBrokerSettings();
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && brokerSettings.classList.contains('broker-settings-fallback')) {
+    dismissBrokerSettings();
+  }
+});
 
 const providerPicker = document.getElementById('market-data-provider');
 const angelSignIn = document.getElementById('angel-signin');
@@ -646,10 +700,18 @@ installButton.addEventListener('click', async () => {
   try { await event.prompt(); } catch {}
 });
 
-history.replaceState({...history.state, swingTradeTab:'tab-single'}, '');
+history.replaceState({...history.state, swingTradeTab:'tab-single', swingTradeSettings:false}, '');
 window.addEventListener('popstate', event => {
+  if (event.state?.swingTradeSettings) {
+    openBrokerSettings(true);
+    return;
+  }
+  if (brokerSettings.hasAttribute('open')) {
+    dismissBrokerSettings(true);
+    return;
+  }
   const selected = tabs.find(tab => tab.id === event.state?.swingTradeTab) ?? tabs[0];
-  showTab(selected, true, false);
+  if (selected.getAttribute('aria-selected') !== 'true') showTab(selected, true, false);
 });
 
 function showTab(selected, scrollToTop = false, recordNavigation = true) {

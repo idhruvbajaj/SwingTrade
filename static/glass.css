@@ -105,6 +105,23 @@ body {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+.broker-settings {
+  max-height: calc(100% - 32px);
+  max-height: calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+.broker-settings-fallback {
+  display: block;
+  position: fixed;
+  inset: 0 0 auto auto;
+  z-index: 21;
+}
+.broker-settings-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  background: #19244075;
+}
 .broker-settings .install-app { margin-top: 12px; }
 .dashboard-intro {
   padding: clamp(21px, 4.2vw, 43px);
