@@ -258,7 +258,7 @@
     state.inbox = state.inbox.slice(0, 100);
     if (canNotify && state.deviceAlerts && Notification.permission === 'granted') {
       navigator.serviceWorker.getRegistration()
-        .then(registration => registration?.showNotification(message, {body:detail, icon:'/static/icon-192.png'}))
+        .then(registration => registration?.showNotification(message, {body:detail, icon:'/static/icon-192.png?v=glass'}))
         .catch(() => {});
     }
   }
