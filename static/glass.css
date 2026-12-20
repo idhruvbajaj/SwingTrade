@@ -51,21 +51,61 @@ body {
   top: 0;
   border-width: 0 0 1px;
 }
-.site-header .small { color: var(--muted); }
-.brand span { color: var(--accent); }
-.brand-mark { border: 1px solid #ffffffc9; box-shadow: 0 4px 10px var(--glass-shadow); }
-.site-header button.broker-settings-button, .site-header button.install-app {
-  color: var(--text);
-  background: #ffffff93;
-  border-color: var(--border);
+.header-inner {
+  flex-wrap: nowrap;
+  gap: 10px;
+  padding-block: 8px;
 }
-.site-header button.broker-settings-button:hover, .site-header button.install-app:hover {
+.identity { gap: 9px; min-width: 0; }
+.connection { width: auto; margin-inline-start: auto; gap: 8px; flex: none; }
+.brand {
+  color: var(--text);
+  font: 780 clamp(.95rem, 3.25vw, 1.11rem)/1.15 system-ui, sans-serif;
+  letter-spacing: -.035em;
+}
+.brand-mark {
+  display: block;
+  width: 34px;
+  height: 34px;
+  border: 1px solid #ffffffd9;
+  border-radius: 10px;
+  box-shadow: 0 3px 9px var(--glass-shadow);
+}
+.site-header button.broker-settings-button {
+  color: var(--text);
+  background: #ffffff80;
+  border-color: var(--border);
+  border-radius: 14px;
+  box-shadow: inset 0 1px 0 #fff;
+}
+.site-header button.broker-settings-button:hover {
   color: var(--text);
   background: #fff;
 }
-.site-header :focus-visible { outline-color: var(--accent); }
-#health::before { background: #a66316; }
+#health {
+  margin: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: #ffffff86;
+  color: var(--muted);
+  font-size: .72rem;
+  line-height: 1.25;
+  font-weight: 650;
+  white-space: nowrap;
+}
+#health::before { background: #a66316; width: 6px; height: 6px; }
 #health[data-connected="true"]::before { background: #137553; }
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.broker-settings .install-app { margin-top: 12px; }
 .dashboard-intro {
   padding: clamp(21px, 4.2vw, 43px);
   border: 1px solid #ffffffd9;
@@ -142,7 +182,7 @@ html { scroll-padding-top: calc(82px + env(safe-area-inset-top)); }
   }
 }
 @media (max-width: 700px) {
-  html { scroll-padding-top: calc(122px + env(safe-area-inset-top)); }
+  html { scroll-padding-top: calc(72px + env(safe-area-inset-top)); }
   .tabs {
     inset: auto max(8px, env(safe-area-inset-right)) max(7px, env(safe-area-inset-bottom)) max(8px, env(safe-area-inset-left));
     width: auto;
@@ -152,21 +192,7 @@ html { scroll-padding-top: calc(82px + env(safe-area-inset-top)); }
   }
   .tabs .tab { font-size: clamp(.65rem, 2.8vw, .78rem); border-radius: 14px; }
   .tabs .tab-icon { font-size: 1.15rem; margin-bottom: 2px; }
-  .header-inner { flex-wrap: wrap; padding-block: 10px; gap: 8px; }
-  .connection { width: auto; margin-inline-start: auto; gap: 6px; }
-  #health:not([data-connected="true"]) { display: none; }
-  #health[data-connected="true"] { font-size: .68rem; }
-  .site-header .connect-link { min-height: 42px; }
-  .brand-mark { width: 34px; height: 34px; }
   .dashboard-intro { margin-bottom: 12px; }
-}
-@media (max-width: 380px) {
-  .header-inner { flex-wrap: nowrap; }
-  .site-header .install-app { display: none; }
-  .site-header .connect-link { padding-inline: 7px; }
-  .brand-mark { width: 30px; height: 30px; }
-  .identity { gap: 6px; }
-  #broker-brand { font-size: .66rem; }
 }
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   .site-header, .tabs, .broker-settings, .panel, .dashboard-intro {

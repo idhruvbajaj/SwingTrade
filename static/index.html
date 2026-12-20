@@ -264,12 +264,13 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
   <div class="shell header-inner">
     <div class="identity">
       <img class="brand-mark" src="static/icon-192.png" width="40" height="40" alt="">
-      <div><div class="brand">SwingTrade <span>AI</span></div><div class="small" id="broker-brand">NSE / BSE · Upstox</div></div>
+      <span class="brand">SwingTrade</span>
     </div>
     <div class="connection">
-      <button type="button" class="install-app" id="install-app" hidden>Install app</button>
-      <span class="small" id="health" role="status">Checking connection…</span>
-      <a class="connect-link" id="primary-connect" href="/auth/upstox/login">Connect Upstox</a>
+      <span class="small" id="health" role="status" title="Checking connection">
+        <span id="health-status" class="visually-hidden">Checking connection</span>
+        <span id="health-broker" aria-hidden="true">Upstox</span>
+      </span>
       <button class="broker-settings-button" id="open-broker-settings" type="button" aria-label="Broker and instrument settings" aria-haspopup="dialog" aria-controls="broker-settings" title="Broker and instrument settings"><span aria-hidden="true">⚙</span></button>
     </div>
   </div>
@@ -516,6 +517,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
   <p id="setupmsg" class="hint" role="status"></p>
   <p class="hint">The instrument master uses Upstox’s daily NSE/BSE cash-equity list.</p>
   </section>
+  <button type="button" class="install-app" id="install-app" hidden>Install app</button>
 </dialog>
 <script>
 let chart;
@@ -526,11 +528,8 @@ const mobileLayout = matchMedia('(max-width: 700px)');
 const brokerSettings = document.getElementById('broker-settings');
 const brokerSettingsButton = document.getElementById('open-broker-settings');
 brokerSettingsButton.addEventListener('click', () => brokerSettings.showModal());
-let brokerSettingsOpener = brokerSettingsButton;
-brokerSettingsButton.addEventListener('click', () => { brokerSettingsOpener = brokerSettingsButton; });
-brokerSettings.addEventListener('close', () => brokerSettingsOpener.focus());
+brokerSettings.addEventListener('close', () => brokerSettingsButton.focus());
 
-const primaryConnect = document.getElementById('primary-connect');
 const providerPicker = document.getElementById('market-data-provider');
 const angelSignIn = document.getElementById('angel-signin');
 const angelDisconnect = document.getElementById('angel-disconnect');
@@ -544,31 +543,20 @@ function candleProviderLabel() {
   return providerPicker.value === 'angel' ? 'Angel One' : 'Upstox';
 }
 
-primaryConnect.addEventListener('click', event => {
-  if (providerPicker.value !== 'angel') return;
-  event.preventDefault();
-  brokerSettingsOpener = primaryConnect;
-  brokerSettings.showModal();
-  if (!angelSignIn.hidden) document.getElementById('angel-client-code').focus();
-});
-
 function renderBrokerHealth() {
   const health = document.getElementById('health');
   const angelSelected = providerPicker.value === 'angel';
   const connected = angelSelected ? brokerHealth.angel_connected : brokerHealth.connected;
   const configured = angelSelected ? brokerHealth.angel_configured : brokerHealth.credentials_configured;
   health.dataset.connected = String(Boolean(connected));
-  health.textContent = connected ? `${candleProviderLabel()} connected` :
-    configured ? `${candleProviderLabel()} disconnected` : `${candleProviderLabel()} setup required`;
   const label = candleProviderLabel();
+  const status = connected ? `${label} connected` :
+    configured ? `${label} disconnected` : `${label} setup required`;
+  health.title = status;
+  document.getElementById('health-status').textContent = status;
+  document.getElementById('health-broker').textContent = label;
   document.documentElement.dataset.broker = providerPicker.value;
-  document.querySelector('meta[name="theme-color"]').content = angelSelected ? '#0c3877' : '#321157';
-  document.getElementById('broker-brand').textContent = `NSE / BSE · ${label}`;
-  primaryConnect.textContent = angelSelected ? (connected ? 'Manage Angel One' : 'Connect Angel One') :
-    (connected ? 'Reconnect Upstox' : 'Connect Upstox');
-  primaryConnect.href = angelSelected ? '#broker-settings' : '/auth/upstox/login';
-  if (angelSelected) primaryConnect.setAttribute('aria-haspopup', 'dialog');
-  else primaryConnect.removeAttribute('aria-haspopup');
+  document.querySelector('meta[name="theme-color"]').content = angelSelected ? '#edf5ff' : '#f3f3ff';
   document.getElementById('angel-settings').hidden = !angelSelected;
   document.getElementById('upstox-settings').hidden = angelSelected;
   document.getElementById('upstox-settings-connect').textContent = brokerHealth.connected ? 'Reconnect Upstox' : 'Connect Upstox';
@@ -589,7 +577,10 @@ async function refreshBrokerHealth() {
     renderBrokerHealth();
     if (document.getElementById('tab-scanner').getAttribute('aria-selected') === 'true') maybeStartReversalScan();
   } catch {
-    document.getElementById('health').textContent = 'Backend offline';
+    const health = document.getElementById('health');
+    health.dataset.connected = 'false';
+    health.title = 'Backend offline';
+    document.getElementById('health-status').textContent = health.title;
   }
 }
 
@@ -894,7 +885,7 @@ function requireScannerConnection() {
   return false;
 }
 
-document.getElementById('scanner-connect').addEventListener('click', () => primaryConnect.click());
+document.getElementById('scanner-connect').addEventListener('click', () => brokerSettingsButton.click());
 document.getElementById('scanner-use-other').addEventListener('click', () =>
   selectMarketProvider(providerPicker.value === 'angel' ? 'upstox' : 'angel'));
 
