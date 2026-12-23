@@ -20,7 +20,7 @@
     } catch {}
     const trades = book.journal || [], pnl = trades.map(t => (t.exit - t.entry) * t.qty - t.costs);
     const net = pnl.reduce((a, b) => a + b, 0);
-    const capital = (book.holdings || []).reduce((a, h) => a + ((h.qty ?? h.quantity) * (h.average ?? h.entry) || 0), 0);
+    const capital = (book.holdings || []).reduce((a, h) => a + (h.qty * h.cost || 0), 0);
     const breadth = scan.length ? scan.filter(r => r.above).length * 100 / scan.length : null;
     $('kpis').innerHTML = [
       ['Active setups', all.filter(r => bull(r) && r.status === 'Active').length, asOf ? 'Session ' + asOf : 'Run a scan'],
