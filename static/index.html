@@ -259,7 +259,7 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
 .market-board .heatmap .leader { border-color:#4cb68b; }
 .market-board .heatmap .laggard { border-color:#d7748d; }
 #swing-detail { margin-block:16px; }
-</style><link rel="stylesheet" href="static/glass.css"></head><body>
+</style><link rel="stylesheet" href="static/glass.css"><link rel="stylesheet" href="static/dashboard.css"></head><body>
 <header class="site-header">
   <div class="shell header-inner">
     <div class="identity">
@@ -289,12 +289,21 @@ button:hover:not(:disabled), .connect-link:hover, .tab.active:hover:not(:disable
     <div id="sector-results"></div>
   </section>
 <div class="tabs" role="tablist" aria-label="Research tools">
+  <button class="tab" id="tab-dash" role="tab" aria-controls="dash" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span>Dashboard</span></button>
   <button class="tab active" id="tab-single" role="tab" aria-controls="single" aria-selected="true" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">⌁</span><span>Analysis</span></button>
   <button class="tab" id="tab-scanner" role="tab" aria-controls="scanner" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◎</span><span>Scanner</span></button>
   <button class="tab" id="tab-backtest" role="tab" aria-controls="backtest" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">◴</span><span>Backtest</span></button>
   <button class="tab" id="tab-research" role="tab" aria-controls="research" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">▤</span><span>Research</span></button>
   <button class="tab" id="tab-portfolio" role="tab" aria-controls="portfolio" aria-selected="false" tabindex="-1" onclick="showTab(this, true)"><span class="tab-icon" aria-hidden="true">▥</span><span>Portfolio</span></button>
 </div>
+<section id="dash" role="tabpanel" aria-labelledby="tab-dash" class="hidden">
+<div id="kpis"></div>
+<div class="bar"><select id="d-view" aria-label="View"><option value="all">Scanner</option><option value="active">Active signals</option><option value="watch">Watchlist</option></select>
+<input id="d-q" type="search" placeholder="Search symbol or setup" aria-label="Search">
+<span id="d-pills"></span><button id="d-scan" type="button">Scan Nifty 500</button></div>
+<div id="d-msg" role="status"></div><div class="scroll" id="d-table"></div>
+<p class="muted">Levels are rule-based research aids, not advice. Status is checked only while this page is open.</p>
+<dialog id="d-drawer"></dialog></section>
 <section id="single" role="tabpanel" aria-labelledby="tab-single" class="panel"><h2>Trade assessment</h2><form data-action="single"><div class="formgrid">
 <div><label for="symbol">Stock symbol</label><input id="symbol" autocapitalize="characters" autocomplete="off" spellcheck="false" required placeholder="e.g. SUZLON" value="SUZLON"></div>
 
@@ -1243,4 +1252,4 @@ if (isPagesPreview) {
   refreshBrokerHealth();
   if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('/sw.js').catch(()=>{}));}
 }
-</script><script defer src="static/portfolio.js"></script><script defer src="static/advanced-tools.js"></script><script defer src="static/swing-dashboard.js"></script></body></html>
+</script><script defer src="static/portfolio.js"></script><script defer src="static/advanced-tools.js"></script><script defer src="static/swing-dashboard.js"></script><script defer src="static/signals.js"></script></body></html>
