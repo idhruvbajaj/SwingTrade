@@ -63,7 +63,11 @@ def inspect(candles, benchmark):
         "relative": (excess >= 5 and close > ema50.iloc[-1], "Stock outperformed Nifty 50 by at least five percentage points over 21 aligned sessions."),
         "failed": (previous_breakout and close < old_pivot, "Close fell below a recently cleared resistance level."),
     }
+    # Rule-based plan: stop at the 10-session low (risk held to 1-7%), target at least 2R or the prior high.
+    stop = min(max(float(candles.low.tail(10).min()), close * .93), close * .99)
+    target = max(float(previous.high.tail(250).max()), close + 2 * (close - stop))
     return {
+        "stop": round(stop, 2), "target": round(target, 2),
         "close": close, "date": latest.date.date().isoformat(),
         "excess_pp": round(excess, 2), "volume_ratio": None if volume_ratio is None else round(volume_ratio, 2),
         "turnover": round(turnover), "matches": {name: reason for name, (matched, reason) in rules.items() if matched},

@@ -5,3 +5,4 @@ __pycache__/
 .venv/
 instruments.json
 .vercel
+.DS_Store
